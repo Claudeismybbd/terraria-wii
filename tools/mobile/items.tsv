@@ -1,0 +1,382 @@
+1	1	Iron Pickaxe
+2	2	Dirt Block
+3	3	Stone Block
+4	4	Iron Broadsword
+5	5	Mushroom
+6	6	Iron Shortsword
+7	7	Iron Hammer
+8	8	Torch
+9	9	Wood
+10	10	Iron Axe
+11	11	Iron Ore
+12	12	Copper Ore
+13	13	Gold Ore
+14	14	Silver Ore
+15	15	Copper Watch
+16	16	Silver Watch
+17	17	Gold Watch
+18	18	Depth Meter
+19	19	Gold Bar
+20	20	Copper Bar
+21	21	Silver Bar
+22	22	Iron Bar
+23	23	Gel
+24	24	Wooden Sword
+25	25	Wooden Door
+26	26	Stone Wall
+27	27	Acorn
+28	28	Lesser Healing Potion
+29	29	Life Crystal
+30	30	Dirt Wall
+31	31	Bottle
+32	32	Wooden Table
+33	33	Furnace
+34	34	Wooden Chair
+35	35	Iron Anvil
+36	36	Work Bench
+37	37	Goggles
+38	38	Lens
+39	39	Wooden Bow
+40	40	Wooden Arrow
+41	41	Flaming Arrow
+42	42	Shuriken
+43	43	Suspicious Looking Eye
+44	44	Demon Bow
+45	45	War Axe of the Night
+46	46	Light's Bane
+47	47	Unholy Arrow
+48	48	Chest
+49	49	Band of Regeneration
+50	50	Magic Mirror
+51	51	Jester's Arrow
+52	52	Angel Statue
+53	53	Cloud in a Bottle
+54	54	Hermes Boots
+55	55	Enchanted Boomerang
+56	56	Demonite Ore
+57	57	Demonite Bar
+58	58	Heart
+59	59	Corrupt Seeds
+60	60	Vile Mushroom
+61	61	Ebonstone Block
+62	62	Grass Seeds
+63	63	Sunflower
+64	64	Vilethorn
+65	65	Starfury
+66	66	Purification Powder
+67	67	Vile Powder
+68	68	Rotten Chunk
+69	69	Worm Tooth
+70	70	Worm Food
+71	71	Copper Coin
+72	72	Silver Coin
+73	73	Gold Coin
+74	74	Platinum Coin
+75	75	Fallen Star
+76	76	Copper Greaves
+77	77	Iron Greaves
+78	78	Silver Greaves
+79	79	Gold Greaves
+80	80	Copper Chainmail
+81	81	Iron Chainmail
+82	82	Silver Chainmail
+83	83	Gold Chainmail
+84	84	Grappling Hook
+85	85	Iron Chain
+86	86	Shadow Scale
+87	87	Piggy Bank
+88	88	Mining Helmet
+89	89	Copper Helmet
+90	90	Iron Helmet
+91	91	Silver Helmet
+92	92	Gold Helmet
+93	93	Wood Wall
+94	94	Wood Platform
+95	95	Flintlock Pistol
+96	96	Musket
+97	97	Musket Ball
+98	98	Minishark
+99	99	Iron Bow
+100	100	Shadow Greaves
+101	101	Shadow Scalemail
+102	102	Shadow Helmet
+103	103	Nightmare Pickaxe
+104	104	The Breaker
+105	105	Candle
+106	106	Copper Chandelier
+107	107	Silver Chandelier
+108	108	Gold Chandelier
+109	109	Mana Crystal
+110	110	Lesser Mana Potion
+111	111	Band of Starpower
+112	112	Flower of Fire
+113	113	Magic Missile
+114	114	Dirt Rod
+115	115	Orb of Light
+116	116	Meteorite
+117	117	Meteorite Bar
+118	118	Hook
+119	119	Flamarang
+120	120	Molten Fury
+121	121	Fiery Greatsword
+122	122	Molten Pickaxe
+123	123	Meteor Helmet
+124	124	Meteor Suit
+125	125	Meteor Leggings
+126	126	Bottled Water
+127	127	Space Gun
+128	128	Rocket Boots
+129	129	Gray Brick
+130	130	Gray Brick Wall
+131	131	Red Brick
+132	132	Red Brick Wall
+133	133	Clay Block
+134	134	Blue Brick
+135	135	Blue Brick Wall
+136	136	Chain Lantern
+137	137	Green Brick
+138	138	Green Brick Wall
+139	139	Pink Brick
+140	140	Pink Brick Wall
+141	141	Gold Brick
+142	142	Gold Brick Wall
+143	143	Silver Brick
+144	144	Silver Brick Wall
+145	145	Copper Brick
+146	146	Copper Brick Wall
+147	147	Spike
+148	148	Water Candle
+149	149	Book
+150	150	Cobweb
+151	151	Necro Helmet
+152	152	Necro Breastplate
+153	153	Necro Greaves
+154	154	Bone
+155	155	Muramasa
+156	156	Cobalt Shield
+157	157	Aqua Scepter
+158	158	Lucky Horseshoe
+159	159	Shiny Red Balloon
+160	160	Harpoon
+161	161	Spiky Ball
+162	162	Ball O' Hurt
+163	163	Blue Moon
+164	164	Handgun
+165	165	Water Bolt
+166	166	Bomb
+167	167	Dynamite
+168	168	Grenade
+169	169	Sand Block
+170	170	Glass
+171	171	Sign
+172	172	Ash Block
+173	173	Obsidian
+174	174	Hellstone
+175	175	Hellstone Bar
+176	176	Mud Block
+177	177	Sapphire
+178	178	Ruby
+179	179	Emerald
+180	180	Topaz
+181	181	Amethyst
+182	182	Diamond
+183	183	Glowing Mushroom
+184	184	Star
+185	185	Ivy Whip
+186	186	Breathing Reed
+187	187	Flipper
+188	188	Healing Potion
+189	189	Mana Potion
+190	190	Blade of Grass
+191	191	Thorn Chakram
+192	192	Obsidian Brick
+193	193	Obsidian Skull
+194	194	Mushroom Grass Seeds
+195	195	Jungle Grass Seeds
+196	196	Wooden Hammer
+197	197	Star Cannon
+198	198	Blue Phaseblade
+199	199	Red Phaseblade
+200	200	Green Phaseblade
+201	201	Purple Phaseblade
+202	202	White Phaseblade
+203	203	Yellow Phaseblade
+204	204	Meteor Hamaxe
+205	205	Empty Bucket
+206	206	Water Bucket
+207	207	Lava Bucket
+208	208	Jungle Rose
+209	209	Stinger
+210	210	Vine
+211	211	Feral Claws
+212	212	Anklet of the Wind
+213	213	Staff of Regrowth
+214	214	Hellstone Brick
+215	215	Whoopie Cushion
+216	216	Shackle
+217	217	Molten Hamaxe
+218	218	Flamelash
+219	219	Phoenix Blaster
+220	220	Sunfury
+221	221	Hellforge
+222	222	Clay Pot
+223	223	Nature's Gift
+224	224	Bed
+225	225	Silk
+226	226	Lesser Restoration Potion
+227	227	Restoration Potion
+228	228	Jungle Hat
+229	229	Jungle Shirt
+230	230	Jungle Pants
+231	231	Molten Helmet
+232	232	Molten Breastplate
+233	233	Molten Greaves
+234	234	Meteor Shot
+235	235	Sticky Bomb
+236	236	Black Lens
+237	237	Sunglasses
+238	238	Wizard Hat
+239	239	Top Hat
+240	240	Tuxedo Shirt
+241	241	Tuxedo Pants
+242	242	Summer Hat
+243	243	Bunny Hood
+244	244	Plumber's Hat
+245	245	Plumber's Shirt
+246	246	Plumber's Pants
+247	247	Hero's Hat
+248	248	Hero's Shirt
+249	249	Hero's Pants
+250	250	Fish Bowl
+251	251	Archaeologist's Hat
+252	252	Archaeologist's Jacket
+253	253	Archaeologist's Pants
+254	254	Black Dye
+255	255	Green Dye
+256	256	Ninja Hood
+257	257	Ninja Shirt
+258	258	Ninja Pants
+259	259	Leather
+260	260	Red Hat
+261	261	Goldfish
+262	262	Robe
+263	263	Robot Hat
+264	264	Gold Crown
+265	265	Hellfire Arrow
+266	266	Sandgun
+267	267	Guide Voodoo Doll
+268	268	Diving Helmet
+269	269	Familiar Shirt
+270	270	Familiar Pants
+271	271	Familiar Wig
+272	272	Demon Scythe
+273	273	Night's Edge
+274	274	Dark Lance
+275	275	Coral
+276	276	Cactus
+277	277	Trident
+278	278	Silver Bullet
+279	279	Throwing Knife
+280	280	Spear
+281	281	Blowpipe
+282	282	Glowstick
+283	283	Seed
+284	284	Wooden Boomerang
+285	285	Aglet
+286	286	Sticky Glowstick
+287	287	Poisoned Knife
+288	288	Obsidian Skin Potion
+289	289	Regeneration Potion
+290	290	Swiftness Potion
+291	291	Gills Potion
+292	292	Ironskin Potion
+293	293	Mana Regeneration Potion
+294	294	Magic Power Potion
+295	295	Featherfall Potion
+296	296	Spelunker Potion
+297	297	Invisibility Potion
+298	298	Shine Potion
+299	299	Night Owl Potion
+300	300	Battle Potion
+301	301	Thorns Potion
+302	302	Water Walking Potion
+303	303	Archery Potion
+304	304	Hunter Potion
+305	305	Gravitation Potion
+306	306	Gold Chest
+307	307	Daybloom Seeds
+308	308	Moonglow Seeds
+309	309	Blinkroot Seeds
+310	310	Deathweed Seeds
+311	311	Waterleaf Seeds
+312	312	Fireblossom Seeds
+313	313	Daybloom
+314	314	Moonglow
+315	315	Blinkroot
+316	316	Deathweed
+317	317	Waterleaf
+318	318	Fireblossom
+319	319	Shark Fin
+320	320	Feather
+321	321	Tombstone
+322	322	Mime Mask
+323	323	Antlion Mandible
+324	324	Illegal Gun Parts
+325	325	The Doctor's Shirt
+326	326	The Doctor's Pants
+327	327	Golden Key
+328	328	Shadow Chest
+329	329	Shadow Key
+330	330	Obsidian Brick Wall
+331	331	Jungle Spores
+332	332	Loom
+333	333	Piano
+334	334	Dresser
+335	335	Bench
+336	336	Bathtub
+337	337	Red Banner
+338	338	Green Banner
+339	339	Blue Banner
+340	340	Yellow Banner
+341	341	Lamp Post
+342	342	Tiki Torch
+343	343	Barrel
+344	344	Chinese Lantern
+345	345	Cooking Pot
+346	346	Safe
+347	347	Skull Lantern
+348	348	Trash Can
+349	349	Candelabra
+350	350	Pink Vase
+351	351	Mug
+352	352	Keg
+353	353	Ale
+354	354	Bookcase
+355	355	Throne
+356	356	Bowl
+357	357	Bowl of Soup
+358	358	Toilet
+359	359	Grandfather Clock
+360	360	Statue
+361	361	Goblin Battle Standard
+362	362	Tattered Cloth
+363	363	Sawmill
+364	1	Gold Pickaxe
+365	4	Gold Broadsword
+366	6	Gold Shortsword
+367	10	Gold Axe
+368	7	Gold Hammer
+369	99	Gold Bow
+370	1	Silver Pickaxe
+371	4	Silver Broadsword
+372	6	Silver Shortsword
+373	10	Silver Axe
+374	7	Silver Hammer
+375	99	Silver Bow
+376	1	Copper Pickaxe
+377	4	Copper Broadsword
+378	6	Copper Shortsword
+379	10	Copper Axe
+380	7	Copper Hammer
+381	99	Copper Bow
+382	382	Zapinator

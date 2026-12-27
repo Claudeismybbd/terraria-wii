@@ -1,0 +1,7 @@
+{
+  "name": "terraview-tools",
+  "private": true,
+  "type": "module",
+  "description": "Reads Terraria's XNB pictures and fonts for setup.py",
+  "dependencies": { "xnb": "1.3.0-a" }
+}

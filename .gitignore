@@ -1,0 +1,23 @@
+# Made by setup.py from your own copy of Terraria. Never commit these.
+source/*_gen.c
+source/npc_gen.h
+source/worldgen_gen.h
+source/worldgen_tables.c
+build_assets/
+sd/
+*.pak
+*.xnb
+*.mp3
+*.wld
+*.plr
+
+# Build output
+build/
+*.dol
+*.elf
+*.map
+
+# Tools
+tools/node_modules/
+tools/package-lock.json
+__pycache__/
