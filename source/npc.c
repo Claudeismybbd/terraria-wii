@@ -186,8 +186,9 @@ struct Projectile *proj_new_object(void) {
 }
 
 int npc_mouse_x, npc_mouse_y;
-int rt_mouse_x(void) { return npc_mouse_x; }
-int rt_mouse_y(void) { return npc_mouse_y; }
+// Main.mouseState: the pointer on the screen. The game adds screenPosition back to it.
+int rt_mouse_x(void) { return npc_mouse_x - (int)n_Main_screenPosition.X; }
+int rt_mouse_y(void) { return npc_mouse_y - (int)n_Main_screenPosition.Y; }
 
 // WorldGen.PlaceTile / PlaceAlch / RangeFrame from the converted code, on the real world
 int rt_wg_place_tile(int x, int y, int type, int mute, int forced, int plr, int style) {

@@ -6,7 +6,7 @@ Usage: python3 -I items2c.py <Terraria.exe> <out.c> <out.json>
 import json
 import sys
 
-sys.path.insert(0, __file__.rsplit("/", 1)[0])
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 from ilmeta import *  # noqa: F401,F403  (pe, md, Reader, tok_info, method_owner)
 
 FIELDS = {  # field -> C type kind

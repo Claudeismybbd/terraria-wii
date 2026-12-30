@@ -1,0 +1,14 @@
+Terraria Wii's installer includes these programs, unchanged unless noted. None of them end up on your
+SD card except the Wii libraries, which are linked into the game.
+
+- Python 3.12 (PSF License) and numpy, pillow, dnfile, dncil, pefile (BSD, MIT-CMU, MIT, Apache 2.0, MIT)
+- Node.js (MIT) and the xnb package with its dependencies (see each package's own license)
+- FFmpeg (GPLv3), from the npm package @ffmpeg-installer/win32-x64 4.1.0. Source: https://ffmpeg.org/download.html
+- GCC 14.2.0 and GNU Binutils 2.42 (GPLv3), built from unmodified source for target powerpc-eabi.
+  Source: https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/ and https://ftp.gnu.org/gnu/binutils/
+- GMP, MPFR and MPC (LGPLv3), linked into GCC. Source: https://ftp.gnu.org/gnu/
+- newlib (BSD-style), libgcc (GPLv3 with the GCC Runtime Library Exception), and libsysbase,
+  libogc (zlib), libfat (BSD), wiiuse and lwBT, as distributed by devkitPro. Source: https://github.com/devkitPro
+- libmad (GPLv2), as part of libogc. Source: https://github.com/devkitPro/libogc
+
+Terraria is made by Re-Logic. This is a fan project, not affiliated with or endorsed by Re-Logic.

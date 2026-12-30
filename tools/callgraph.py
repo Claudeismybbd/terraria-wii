@@ -1,7 +1,7 @@
 """List the WorldGen methods reachable from a set of roots, with sizes.
 Usage: python3 -I callgraph.py <Terraria.exe> Root1 Root2 ..."""
 import sys
-sys.path.insert(0, __file__.rsplit("/", 1)[0])
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 from ilmeta import *  # noqa
 roots = sys.argv[2:]
 seen, sizes, other = set(), {}, set()

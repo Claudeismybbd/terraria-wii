@@ -193,7 +193,7 @@ void drops_update(const World *w, Player *p) {
 			else if (t == 183) v = 0.5f;
 			if (v > 0) light_add((int)((d->x - 7) / 16), (int)((d->y - 7) / 16), v);
 		}
-		if (!d->active || d->noGrabDelay || !p) continue;
+		if (!d->active || d->noGrabDelay || !p || p->dead) continue;   // (Player.UpdatePlayer picks nothing up while dead)
 		int px = (int)p->px, py = (int)p->py, dx = (int)d->x, dy = (int)d->y;
 		int touch = px < dx + d->width && dx < px + p->width && py < dy + d->height && dy < py + p->height;
 		if (touch) {

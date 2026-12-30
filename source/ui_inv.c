@@ -476,6 +476,16 @@ void ui_draw_hud(const InvUI *ui, const Player *p) {
 		char n[4];
 		snprintf(n, sizeof n, "%d", (i + 1) % 10);
 		gx_overlay_text((int)x + 3, (int)y + 1, n, 200);
+		// bows and guns: how much ammo is left for them, all kinds together (Main.DrawInterface)
+		int use = slot_empty(&p->inventory[i]) ? 0 : item_def(p->inventory[i].id)->useAmmo;
+		if (use > 0) {
+			int total = 0;
+			for (int k = 0; k < 4; k++) if (!slot_empty(&p->ammo[k]) && item_def(p->ammo[k].id)->ammo == use) total += p->ammo[k].stack;
+			for (int k = 0; k < 40; k++) if (!slot_empty(&p->inventory[k]) && item_def(p->inventory[k].id)->ammo == use) total += p->inventory[k].stack;
+			char a[12];
+			snprintf(a, sizeof a, "%d", total);
+			gx_overlay_text((int)(x + 4), (int)(y + BOX - 17), a, 255);
+		}
 	}
 	const Slot *s = &p->inventory[p->selectedItem];
 	gx_overlay_text(X0, (int)(Y0 + BOX + 4), slot_empty(s) ? "" : item_name(s->id), 255);

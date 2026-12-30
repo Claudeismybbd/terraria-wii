@@ -648,9 +648,11 @@ static int chest_unlock(World *w, Player *p, int ci, char *msg, int n) {
 	return 1;
 }
 
+static int no_effects;
 static void play_world_inner(World *w, Player *p, const char *path);
 static void play_world(World *w, Player *p, const char *path) {
-	sound_load_effects();                      // after the world, which needs the memory more
+	int effects = sound_load_effects();         // (already there, unless the start was short of memory)
+	no_effects = !effects;
 	play_world_inner(w, p, path);
 	sound_free_effects();
 }
@@ -674,6 +676,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 	memset(combat_text, 0, sizeof combat_text);
 	memset(item_text, 0, sizeof item_text);
 	memset(chat_line, 0, sizeof chat_line);
+	if (no_effects) chat_new_text("No sound effects: sounds.pak is missing or damaged (apps/TerraView)", 255, 240, 20);
 	// camera = world tile at the screen centre, in 1/256 tiles
 	long cam_x = 0, cam_y = 0;
 	static const int zoom_cycle[] = { 7, 8, 6, 4, 2 };   // 16 px, 32 px, 8 px, map, far map

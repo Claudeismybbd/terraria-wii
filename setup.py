@@ -12,6 +12,9 @@ Optional extras:
     --zapinator "<file>"    Item_126.xnb from Terraria 1.0.0.0, the picture for the test Zapinator
     --no-music              skip the music (it needs ffmpeg)
     --build                 also run `make` (needs devkitPPC) and put boot.dol on the SD folder
+    --install "<folder>"    also copy the finished game to this SD card or folder (into apps/TerraView)
+
+(On Windows, the installer on the Releases page does all of this for you.)
 
 What it makes:
     source/*_gen.c, *_gen.h, worldgen_tables.c   the game's code and tables, converted to C
@@ -39,6 +42,9 @@ def step(msg):
 
 def fail(msg):
     print(f"\nSetup stopped: {msg}", file=sys.stderr)
+    if "--strict" in sys.argv:                       # for the Windows installer's message box
+        with open(os.path.join(HERE, "error.txt"), "w", encoding="utf-16") as f:
+            f.write(" ".join(str(msg).split())[:900])
     sys.exit(1)
 
 
@@ -55,7 +61,7 @@ def run(args, **kw):
 def tool(name, *args):
     """Run one of the Python tools in tools/ (they import each other, so tools/ goes on the path)."""
     env = dict(os.environ, PYTHONPATH=TOOLS)
-    return run([sys.executable, "-I", os.path.join(TOOLS, name), *map(str, args)], env=env)
+    return run([sys.executable, "-I", "-X", "utf8", os.path.join(TOOLS, name), *map(str, args)], env=env)
 
 
 def find(root, name):
@@ -81,9 +87,10 @@ def check_python_modules():
 
 def node_tools():
     node, npm = shutil.which("node"), shutil.which("npm")
-    if not node or not npm:
+    ready = os.path.isdir(os.path.join(TOOLS, "node_modules", "xnb"))
+    if not node or not (npm or ready):
         fail("Node.js is needed to read the game's .xnb pictures. Get it from https://nodejs.org")
-    if not os.path.isdir(os.path.join(TOOLS, "node_modules", "xnb")):
+    if not ready:
         step("Installing the XNB reader (npm install, once)")
         run([npm, "install", "--no-audit", "--no-fund"], cwd=TOOLS, shell=(os.name == "nt"))
     return node
@@ -185,7 +192,14 @@ def stub_console():
                 '#include "craft.h"\n\nconst unsigned char recipe_cat[][2] = {\n' + "\t{ 0, 0 },\n" * max(recipes, 1) + "};\n")
 
 
-def build():
+def build(toolchain):
+    if toolchain:                                    # the Windows installer brings its own compiler
+        step("Building the game for the Wii (this is the longest part)")
+        r = subprocess.run([sys.executable, "-I", "-X", "utf8", "-u", os.path.join(TOOLS, "build_dol.py"),
+                            toolchain, HERE, os.path.join(SD, "boot.dol")])
+        if r.returncode != 0:
+            fail("the build failed")
+        return
     step("Building boot.dol with devkitPPC")
     make = shutil.which("make")
     if not make or not os.environ.get("DEVKITPPC"):
@@ -196,6 +210,28 @@ def build():
     shutil.copy(os.path.join(HERE, "TerraView.dol"), os.path.join(SD, "boot.dol"))
 
 
+def install(folder):
+    """Copy the game to an SD card or folder. Worlds, characters and settings there are left alone."""
+    folder = os.path.abspath(folder)
+    for part in ("terraview", "apps"):               # (someone may pick .../apps or .../apps/TerraView itself)
+        if os.path.basename(folder).lower() == part:
+            folder = os.path.dirname(folder)
+    to = os.path.join(folder, "apps", "TerraView")
+    step(f"Copying the game to {to}")
+    try:
+        for d in ("worlds", "players", "music"):
+            os.makedirs(os.path.join(to, d), exist_ok=True)
+        for dirpath, _, files in os.walk(SD):
+            rel = os.path.relpath(dirpath, SD)
+            if rel.split(os.sep)[0] in ("worlds", "players"):
+                continue
+            for f in files:
+                if f != "settings.txt":
+                    shutil.copyfile(os.path.join(dirpath, f), os.path.join(to, rel, f))
+    except OSError as e:
+        fail(f"could not copy the game: {e}\nIs the card full, locked, or in use by Dolphin?")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Make TerraView's game files from your own Terraria 1.0.6.1.")
     ap.add_argument("--terraria", required=True, help="folder with Terraria.exe and Content (Terraria 1.0.6.1)")
@@ -204,6 +240,9 @@ def main():
     ap.add_argument("--zapinator", help="Item_126.xnb from Terraria 1.0.0.0 (optional)")
     ap.add_argument("--no-music", action="store_true", help="skip the music")
     ap.add_argument("--build", action="store_true", help="also build boot.dol (needs devkitPPC)")
+    ap.add_argument("--toolchain", help=argparse.SUPPRESS)
+    ap.add_argument("--install", help="SD card or folder to copy the finished game to (into apps/TerraView)")
+    ap.add_argument("--strict", action="store_true", help="stop if Terraria.exe isn't version 1.0.6.1")
     a = ap.parse_args()
 
     exe = find(a.terraria, "Terraria.exe") if os.path.isdir(a.terraria) else None
@@ -213,6 +252,8 @@ def main():
     if not os.path.isdir(content):
         fail(f"no Content folder next to {exe}")
     md5 = hashlib.md5(open(exe, "rb").read()).hexdigest()
+    if md5 != EXE_MD5_1061 and a.strict:
+        fail("That Terraria.exe isn't version 1.0.6.1. Other versions can't be converted.")
     if md5 != EXE_MD5_1061:
         print(f"Warning: this Terraria.exe ({md5}) isn't the 1.0.6.1 one TerraView was made with.\n"
               "         Other versions won't convert correctly.")
@@ -227,11 +268,13 @@ def main():
     make_sounds(content, not a.no_music)
     make_console(a.console, a.wiiu_font)
     shutil.copy(os.path.join(HERE, "meta.xml"), os.path.join(SD, "meta.xml"))
-    if a.build:
-        build()
+    if a.build or a.toolchain:
+        build(a.toolchain)
+    if a.install:
+        install(a.install)
     step("Done")
     print(f"Game files are in {os.path.relpath(SD, HERE)}." +
-          ("" if a.build else " Now build boot.dol with `make` (see README), and copy TerraView.dol there as boot.dol."))
+          ("" if a.build or a.toolchain else " Now build boot.dol with `make` (see README), and copy TerraView.dol there as boot.dol."))
     print("These files come from the game: keep them to yourself, don't upload or share them.")
 
 

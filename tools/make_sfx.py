@@ -8,6 +8,7 @@ Usage: python3 -I make_sfx.py <Sounds dir> <out.pak>
 import os
 import struct
 import sys
+from math import gcd
 
 import numpy as np
 
@@ -23,6 +24,25 @@ SFX_NAMES = (["Dig_0", "Dig_1", "Dig_2", "Player_Hit_0", "Player_Hit_1", "Player
 OUT_RATE = 32000
 
 
+def resample(x, up, down):
+    """Change the rate by up/down through a low-pass filter (the same as scipy's resample_poly)."""
+    m = max(up, down)
+    half = 10 * m
+    k = np.arange(-half, half + 1)
+    h = np.sinc(k / m) * np.kaiser(2 * half + 1, 5.0)
+    h *= up / h.sum()
+    n = -(-len(x) * up // down)
+    t = np.arange(n) * down                           # each output sample's place on the fine grid
+    first = -((half - t) // up)                       # the first input sample the filter reaches
+    out = np.zeros(n)
+    for j in range(2 * half // up + 1):
+        i = first + j
+        d = t - i * up + half
+        ok = (i >= 0) & (i < len(x)) & (d >= 0) & (d <= 2 * half)
+        out[ok] += x[i[ok]] * h[d[ok]]
+    return out
+
+
 def read_xnb(path):
     d = open(path, "rb").read()
     j = d.find(b"Reader\x00")
@@ -34,10 +54,8 @@ def read_xnb(path):
     if ch == 2:
         a = (a[0::2] + a[1::2]) // 2
     if rate > OUT_RATE:                      # smaller for the Wii's memory (filtered resampling)
-        from math import gcd
-        from scipy.signal import resample_poly
         g = gcd(OUT_RATE, rate)
-        a = resample_poly(a.astype(np.float64), OUT_RATE // g, rate // g).round().astype(np.int32)
+        a = resample(a.astype(np.float64), OUT_RATE // g, rate // g).round().astype(np.int32)
         rate = OUT_RATE
     return rate, np.clip(a, -32768, 32767).astype(">i2").tobytes()
 

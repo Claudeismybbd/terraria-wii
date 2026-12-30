@@ -127,6 +127,7 @@ static int exists(const char *dir, const char *name) {
 	return f != NULL;
 }
 
+int sound_load_effects(void);
 void sound_init(const char *const *dirs, int ndirs) {
 	for (int i = 0; i < 16; i++) voice_sfx[i] = -1;
 	for (int i = 0; i < ndirs && !base_dir[0]; i++)
@@ -138,10 +139,11 @@ void sound_init(const char *const *dirs, int ndirs) {
 	ASND_Pause(0);
 #endif
 	ready = 1;
+	sound_load_effects();
 }
 
-// The effects take 2.5 MB, so they are only loaded while a world is open, after the world
-// itself has its memory (a large world needs nearly all of it).
+// The effects take about 2 MB. They're loaded once, at the start, and stay: loading them again for
+// each world failed after opening large worlds a few times, when the free memory was in small pieces.
 const char *sound_status(void) {
 	if (!base_dir[0]) return "no sounds.pak / music found";
 	if (sfx_data) return "on";
@@ -160,6 +162,7 @@ int sound_load_effects(void) {
 	return 1;
 }
 
+// Leaving a world: stop what's still playing
 void sound_free_effects(void) {
 	if (!sfx_data) return;
 #ifdef GEKKO
@@ -167,9 +170,6 @@ void sound_free_effects(void) {
 #endif
 	for (int i = 0; i < 16; i++) voice_sfx[i] = -1;
 	memset(sfx_voice, 0, sizeof sfx_voice);
-	memset(sfx, 0, sizeof sfx);
-	free(sfx_data);
-	sfx_data = NULL;
 }
 
 void sound_set_screen(float x, float y, float w, float h) { scr_x = x; scr_y = y; scr_w = w; scr_h = h; }

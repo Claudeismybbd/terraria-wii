@@ -8,6 +8,14 @@ Play your PC worlds and characters on a Wii or in Dolphin. You can make new worl
 
 **This repository doesn't contain Terraria.** It has only TerraView's own code and the tools that convert the game. You need your own copy of **Terraria 1.0.6.1** (the PC version). `setup.py` reads it and makes the game's parts on your computer: its code (converted to C), pictures, sounds and music. Those files are Re-Logic's, so don't upload or share them, or a built `boot.dol`.
 
+## Easy install (Windows)
+
+1. Download `TerrariaWiiSetup.exe` from the [Releases](../../releases) page and run it. It isn't signed, so Windows may show a blue "Windows protected your PC" box: choose **More info**, then **Run anyway**.
+2. Choose your Terraria 1.0.6.1 folder, and your SD card (or Dolphin's SD card folder).
+3. Wait a few minutes. Everything it needs is built in. Worlds, characters and settings already there are kept.
+
+The installer has nothing from Terraria in it: it does the steps below for you, using your copy. The rest of this page is for Linux, macOS, or doing it by hand. (`installer/` shows how it's put together.)
+
 ## What you need
 
 | | Windows | Linux | macOS |

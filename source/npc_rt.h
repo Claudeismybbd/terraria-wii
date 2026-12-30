@@ -84,7 +84,7 @@ struct NPC *npc_new_object(void);
 
 // hooks
 struct Projectile *proj_new_object(void);
-// the pointer, in world pixels (Main.mouseState + Main.screenPosition, which stays 0, 0)
+// the pointer on the game's 800 x 600 screen (Main.mouseState)
 int  rt_mouse_x(void);
 int  rt_mouse_y(void);
 int  rt_wg_place_tile(int x, int y, int type, int mute, int forced, int plr, int style);
