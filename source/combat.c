@@ -267,6 +267,7 @@ int combat_item_hitbox(const Player *p, int *x, int *y, int *w, int *h) {
 		ry += (int)(rh * 0.6);
 		rh = (int)(rh * 0.6);
 	}
+	if (p->gravUp) ry = (int)(p->py * 2 + p->height) - (ry + rh);   // upside down: mirrored about the player
 	*x = rx; *y = ry; *w = rw; *h = rh;
 	return 1;
 }
@@ -294,14 +295,21 @@ static void drop_items(Player *p) {           // Player.DropItems (mediumcore an
 		for (int i = 0; i < counts[l]; i++) {
 			Slot *s = &lists[l][i];
 			if (slot_empty(s)) continue;
+			const char *nm = item_name(s->id);
+			if (l == 0 && (!strcmp(nm, "Copper Pickaxe") || !strcmp(nm, "Copper Axe") || !strcmp(nm, "Copper Shortsword"))) {
+				slot_clear(s);                          // (you get these back below)
+				continue;
+			}
 			int n = drops_new((int)p->px, (int)p->py, p->width, p->height, s->id, s->stack);
 			if (n >= 0) {
 				drops[n].vx = rand_next(-20, 21) * 0.2f;
-				drops[n].vy = rand_next(-40, -15) * 0.2f;
+				drops[n].vy = rand_next(-20, 1) * 0.2f;
 				drops[n].noGrabDelay = 100;
 			}
 			slot_clear(s);
 		}
+	static const char *keep[3] = { "Copper Shortsword", "Copper Pickaxe", "Copper Axe" };
+	for (int i = 0; i < 3; i++) { p->inventory[i].id = (int16_t)item_find(keep[i]); p->inventory[i].stack = 1; }
 }
 
 static const char *death_text = " was slain...";
@@ -352,7 +360,8 @@ static int collision_drown(const World *w, float px, float py, int width, int he
 			if (cx + bw > tx && cx < tx + 16.0f && cy + bh > ty && cy < ty + th) return 1;
 		}
 	return 0;
-}      // Player.Hurt's deathText for the next hit
+}
+static int hurt_dir;                                    // which way the last hit pushed
 static void kill_me(Player *p, const char *why) {
 	if (p->dead) return;
 	p->dead = 1;
@@ -360,7 +369,18 @@ static void kill_me(Player *p, const char *why) {
 	p->respawnTimer = 600;
 	p->itemAnimation = 0;
 	if (p->difficulty == 0) drop_coins(p);
-	else drop_items(p);
+	else {
+		// Player.KillMe: a tombstone flies out, with how you died written on it
+		static char epitaph[128];
+		snprintf(epitaph, sizeof epitaph, "%s%s", p->name, why ? why : " was slain...");
+		float side;
+		do side = rand_next(-35, 36) * 0.1f; while (side < 2 && side > -2);
+		int k = Projectile_NewProjectile(p->px + p->width / 2, p->py,
+		                                 rand_next(10, 30) * 0.1f * hurt_dir + side, rand_next(-40, -20) * 0.1f, 43, 50, 0, 0);
+		if (k >= 0 && k < PROJ_COUNT) g_proj[k].miscText = epitaph;
+		drop_items(p);
+		if (p->difficulty == 2) p->goneForGood = 1;     // Player.KillMeForGood (main.c deletes the file)
+	}
 	{
 		char t[96];
 		snprintf(t, sizeof t, "%s%s", p->name, why ? why : " was slain...");
@@ -384,6 +404,7 @@ int player_hurt(Player *p, int damage, int hitDirection) {
 	p->immune = 1;
 	p->immuneTime = 40;
 	p->lifeRegenTime = 0;
+	hurt_dir = hitDirection;
 	if (hitDirection && !p->noKnockback) {                      // (the Cobalt Shield stops it)
 		p->vx = 4.5f * hitDirection;
 		p->vy = -3.5f;
@@ -406,6 +427,12 @@ void player_add_buff(Player *p, int type, int time) {
 		if (p->buffType[k] == type) { if (p->buffTime[k] < time) p->buffTime[k] = time; return; }
 	for (int k = 0; k < 10; k++)
 		if (p->buffTime[k] <= 0) { p->buffType[k] = type; p->buffTime[k] = time; return; }
+	for (int k = 0; k < 10; k++)                       // all ten used: the first good one makes room
+		if (p->buffType[k] < 20 || p->buffType[k] > 24) {
+			for (int j = k; j < 9; j++) { p->buffType[j] = p->buffType[j + 1]; p->buffTime[j] = p->buffTime[j + 1]; }
+			p->buffType[9] = type; p->buffTime[9] = time;
+			return;
+		}
 }
 
 static void life_regen(Player *p) {
@@ -587,11 +614,9 @@ int combat_can_use(Player *p) {
 		for (int i = 0; i < PROJ_COUNT; i++)
 			if (g_proj[i].active && g_proj[i].owner == 0 && g_proj[i].type == shoot) return 0;
 	}
-	if (shoot == 13 || shoot == 32) {                               // at most three hooks
-		int n = 0;
+	if (shoot == 13 || shoot == 32) {                               // hooks: not while one is in the air
 		for (int i = 0; i < PROJ_COUNT; i++)
-			if (g_proj[i].active && g_proj[i].owner == 0 && g_proj[i].type == shoot) n++;
-		if (n > 2) return 0;
+			if (g_proj[i].active && g_proj[i].owner == 0 && g_proj[i].type == shoot && g_proj[i].ai[0] != 2) return 0;   // one still flying
 	}
 	if (def->potion) {
 		if (has_buff(p, 21)) return 0;                               // Potion Sickness
@@ -601,14 +626,11 @@ int combat_can_use(Player *p) {
 		if (def->type == 43 && npc_world && npc_world->dayTime) return 0;   // Suspicious Looking Eye: night only
 		if (def->type == 70 && !g_player[0].zoneEvil) return 0;            // Worm Food: in the corruption
 		if (npc_boss_alive(def->type == 43 ? 4 : 13)) return 0;
+		sound_play(SND_ROAR, (int)p->px, (int)p->py, 0);
 		npc_spawn_boss(def->type == 43 ? 4 : 13);
 		Slot *h = &p->inventory[p->selectedItem];
 		if (--h->stack <= 0) slot_clear(h);
 		return 1;
-	}
-	if (def->type == 50) {                                          // Magic Mirror: home
-		player_spawn(p, npc_world);
-		p->vx = p->vy = 0;
 	}
 	if (def->mana > 0 && !(def->type == 127 && p->spaceGun)) {      // (the meteor set: Space Gun for free)
 		int cost = (int)((float)def->mana * p->manaCost);
@@ -617,7 +639,44 @@ int combat_can_use(Player *p) {
 		p->manaRegenDelay = (int)((1.0f - (float)p->statMana / (p->statManaMax2 > 0 ? p->statManaMax2 : 1)) * 60 * 4 + 45);
 		if (def->buffType > 0) player_add_buff(p, def->buffType, def->buffTime);   // (the Orb of Light)
 	}
+	if (shoot == 17) {                                              // Dirt Rod: it picks up the block pointed at
+		int tx = npc_mouse_x / 16, ty = npc_mouse_y / 16;
+		int t = npc_world && tx > 1 && ty > 1 && tx < npc_world->width - 2 && ty < npc_world->height - 2 ?
+		        tile_type(world_tile(npc_world, tx, ty)) : TILE_NONE;
+		if (t != 0 && t != 2 && t != 23) return 0;
+		edit_no_drop = 1;
+		int r = edit_kill_tile(npc_world, tx, ty);
+		edit_no_drop = 0;
+		if (!r || tile_type(world_tile(npc_world, tx, ty)) != TILE_NONE) return 0;
+		npc_world_changed = 1;
+	}
+	if (def->useAmmo > 0) {                                         // nothing to shoot: it can't be used
+		int have = 0;
+		for (int k = 0; k < 4 && !have; k++) have = p->ammo[k].stack > 0 && item_def(p->ammo[k].id)->ammo == def->useAmmo;
+		for (int k = 0; k < PLAYER_INV && !have; k++) have = p->inventory[k].stack > 0 && item_def(p->inventory[k].id)->ammo == def->useAmmo;
+		if (!have) return 0;
+	}
+	if (shoot == 18)                                                // a new orb of light replaces the old one
+		for (int i = 0; i < PROJ_COUNT; i++)
+			if (g_proj[i].active && g_proj[i].owner == 0 && g_proj[i].type == 18) Projectile_Kill(&g_proj[i]);
+	p->attackCD = 0;
 	return 1;
+}
+
+// Magic Mirror: sparkles, and home half way through (ItemCheck)
+static void mirror(Player *p) {
+	const Slot *s = &p->inventory[p->selectedItem];
+	if (slot_empty(s) || item_def(s->id)->type != 50 || p->itemAnimation <= 0) return;
+	int use = item_def(s->id)->useTime;
+	if (rand_next(0, 2) == 0) Dust_NewDust(v2(p->px, p->py), p->width, p->height, 15, 0, 0, 150, 0, 1.1);
+	if (p->itemTime == 0) p->itemTime = use;
+	else if (p->itemTime == use / 2) {
+		for (int k = 0; k < 70; k++)
+			Dust_NewDust(v2(p->px, p->py), p->width, p->height, 15, p->vx * 0.5f, p->vy * 0.5f, 150, 0, 1.5);
+		npc_release_hooks();
+		player_spawn(p, npc_world);
+		for (int k = 0; k < 70; k++) Dust_NewDust(v2(p->px, p->py), p->width, p->height, 15, 0, 0, 150, 0, 1.5);
+	}
 }
 
 static void shoot(Player *p) {
@@ -676,7 +735,7 @@ static void shoot(Player *p) {
 	if (def->useStyle == 5)                                           // the gun points where it shoots
 		p->itemRotation = atan2f(dy * p->direction, dx * p->direction);
 	Projectile_NewProjectile(sx, sy, dx, dy, type, damage, kb, 0);
-	if (def->consumable) {                                          // thrown weapons are used up
+	if (def->consumable && !(def->ranged && p->ammoCost80 && rand_next(0, 5) == 0)) {   // thrown weapons are used up
 		Slot *h = &p->inventory[p->selectedItem];
 		if (--h->stack <= 0) slot_clear(h);
 	}
@@ -716,7 +775,48 @@ void combat_use(Player *p) {
 	if (p->dead) return;
 	player_lights(p);
 	if (p->itemTime > 0) p->itemTime--;
+	mirror(p);
 	shoot(p);
+}
+
+// Player.StatusNPC: what some swords do to what they hit
+static void status_npc(int type, NPC *n) {
+	if (type == 121 && rand_next(0, 2) == 0) NPC_AddBuff(n, 24, 180, 0);         // Fiery Greatsword: On Fire!
+	else if (type == 122 && rand_next(0, 10) == 0) NPC_AddBuff(n, 24, 180, 0);   // Molten Pickaxe
+	else if (type == 190 && rand_next(0, 4) == 0) NPC_AddBuff(n, 20, 420, 0);    // Blade of Grass: Poisoned
+	else if (type == 217 && rand_next(0, 5) == 0) NPC_AddBuff(n, 24, 180, 0);    // Molten Hamaxe
+}
+
+// The sparkles some weapons leave while swinging, and the Phaseblades' light (Player.ItemCheck)
+static void swing_dust(const Player *p, int t, int x, int y, int w, int h) {
+	float vx = p->vx * 0.2f + p->direction * 3, vy = p->vy * 0.2f;
+	V2 at = v2((float)x, (float)y);
+	int d = -1;
+	float slow = 1;
+	switch (t) {
+	case 44: case 45: case 46: case 103: case 104:               // demonite
+		if (rand_next(0, 15) == 0) Dust_NewDust(at, w, h, 14, p->direction * 2, 0, 150, 0, 1.3);
+		return;
+	case 273:                                                    // Night's Edge
+		if (rand_next(0, 5) == 0) Dust_NewDust(at, w, h, 14, p->direction * 2, 0, 150, 0, 1.4);
+		d = Dust_NewDust(at, w, h, 27, vx, vy, 100, 0, 1.2); slow = 0.5f;
+		break;
+	case 65:                                                     // Starfury
+		if (rand_next(0, 5) == 0) Dust_NewDust(at, w, h, 15, 0, 0, 150, 0, 1.2);
+		return;
+	case 190: case 213: d = Dust_NewDust(at, w, h, 40, vx, vy, 0, 0, 1.2); break;
+	case 121:                                                    // Fiery Greatsword
+		for (int k = 0; k < 2; k++) {
+			d = Dust_NewDust(at, w, h, 6, vx, vy, 100, 0, 2.5);
+			if (d >= 0 && d < MAX_DUST) { g_dust[d].noGravity = 1; g_dust[d].velocity.X *= 2; g_dust[d].velocity.Y *= 2; }
+		}
+		return;
+	case 122: case 217: d = Dust_NewDust(at, w, h, 6, vx, vy, 100, 0, 1.9); break;
+	case 155: d = Dust_NewDust(at, w, h, 29, vx, vy, 100, 0, 2.0); slow = 0.5f; break;   // Muramasa
+	}
+	if (d >= 0 && d < MAX_DUST) { g_dust[d].noGravity = 1; g_dust[d].velocity.X *= slow; g_dust[d].velocity.Y *= slow; }
+	if (t >= 198 && t <= 203)
+		light_add((int)((p->px + p->width / 2 + 6 * p->direction + p->vx) / 16), (int)((p->py + 10) / 16), 0.5f);
 }
 
 int combat_update(World *w, Player *p) {
@@ -725,6 +825,7 @@ int combat_update(World *w, Player *p) {
 	item_text_update();
 	chat_update();
 	if (p->dead) {
+		if (p->goneForGood) return 0;                // hardcore: no coming back
 		if (--p->respawnTimer <= 0) {                // Player.Spawn
 			p->dead = 0;
 			p->statLife = p->statLifeMax < 100 ? p->statLifeMax : 100;   // (Player.Spawn: back with 100 life)
@@ -743,6 +844,7 @@ int combat_update(World *w, Player *p) {
 	int hx, hy, hw, hh;
 	if (combat_item_hitbox(p, &hx, &hy, &hw, &hh)) {
 		const ItemDef *def = item_def(p->inventory[p->selectedItem].id);
+		swing_dust(p, def->type, hx, hy, hw, hh);
 		for (int x = hx / 16; x < (hx + hw) / 16 + 1; x++)
 			for (int y = hy / 16; y < (hy + hh) / 16 + 1; y++) {
 				if (x < 1 || y < 1 || x >= w->width - 1 || y >= w->height - 1) continue;
@@ -757,13 +859,15 @@ int combat_update(World *w, Player *p) {
 		Rect hit = { hx, hy, hw, hh };
 		for (int i = 0; i < NPC_COUNT; i++) {
 			NPC *n = &g_npc[i];
-			if (!n->active || n->immune[0] || p->attackCD || n->dontTakeDamage || n->friendly) continue;
+			if (!n->active || n->immune[0] || p->attackCD || n->dontTakeDamage) continue;
+			if (n->friendly && !(n->type == 22 && p->killGuide)) continue;   // (the Guide, with his Voodoo Doll)
 			Rect r = { (int)n->position.X, (int)n->position.Y, n->width, n->height };
 			if (!rect_hit(hit, r)) continue;
 			if (!n->noTileCollide &&
 			    !Collision_CanHit(v2(p->px, p->py), p->width, p->height, n->position, n->width, n->height)) continue;
 			int crit = rand_next(1, 101) <= p->meleeCrit;
 			int dmg = damage_var((float)(int)((float)def->damage * p->meleeDamage));
+			status_npc(def->type, n);
 			NPC_StrikeNPC(n, dmg, def->knockBack, p->direction, crit);   // (it shows the damage number)
 			n->immune[0] = p->itemAnimation;
 			p->attackCD = (int)(p->itemAnimationMax * 0.33);
@@ -834,6 +938,10 @@ int combat_update(World *w, Player *p) {
 			}
 		}
 		if (p->gills) drown = !drown;
+		if (drown && !p->lavaWet && rand_next(0, 20) == 0) {           // a bubble now and then
+			int off = p->gravUp ? p->height - 12 : 0;
+			Dust_NewDust(v2(p->px + 12 * p->direction, p->py + off + (p->gravUp ? -4 : 4)), p->width - 8, 8, 34, 0, 0, 0, 0, 1.2);
+		}
 		if (drown) {
 			int rate = 7;
 			if (held && held->type == 186) rate *= 2;

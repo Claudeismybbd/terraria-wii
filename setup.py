@@ -147,7 +147,7 @@ def make_sounds(content, music):
     os.makedirs(wav, exist_ok=True)
     tool("xwb2wma.py", os.path.join(content, "Wave Bank.xwb"), wav)
     os.makedirs(os.path.join(SD, "music"), exist_ok=True)
-    for i in range(8):        # Main.curMusic 1..8 = waves 0..7; no ID3 tag or Xing frame so it loops cleanly
+    for i in range(8):        # waves 0..7, in the wave bank's order (sound.c knows which track is which); no ID3 tag or Xing frame so it loops cleanly
         run([ffmpeg, "-v", "error", "-y", "-i", os.path.join(wav, f"track{i}.xwma"), "-c:a", "libmp3lame",
              "-b:a", "96k", "-ar", "44100", "-id3v2_version", "0", "-write_xing", "0", "-map_metadata", "-1",
              os.path.join(SD, "music", f"music_{i + 1}.mp3")])

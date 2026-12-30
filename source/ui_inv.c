@@ -26,6 +26,16 @@ int ui_console;
 
 typedef struct { int area, index; float x, y, size; } Hit;
 
+// What's in the open chest, piggy bank or safe
+static Slot *open_items(const InvUI *ui, const World *w, const Player *p) {
+	if (ui->chest == CHEST_PIGGY) return ((Player *)p)->bank;
+	if (ui->chest == CHEST_SAFE) return ((Player *)p)->bank2;
+	return ui->chest >= 0 ? ((World *)w)->chests[ui->chest].item : NULL;
+}
+static const char *open_name(const InvUI *ui) {
+	return ui->shop > 0 ? "Shop" : ui->chest == CHEST_PIGGY ? "Piggy Bank" : ui->chest == CHEST_SAFE ? "Safe" : "Chest";
+}
+
 static float chest_y(void) { return Y0 + 4 * PITCH + 12; }
 static int panel_open(const InvUI *ui) { return ui->chest >= 0 || ui->shop > 0; }
 static float craft_y(const InvUI *ui) { return panel_open(ui) ? chest_y() + 2 * PITCH + 10 : chest_y(); }
@@ -126,6 +136,16 @@ void ui_close(InvUI *ui, Player *p) {
 void ui_open_chest(InvUI *ui, const World *w, const Player *p, int chest) {
 	if (!ui->open) ui_open(ui, w, p);
 	ui->chest = chest;
+	ui->shop = 0;
+	ui->chestX = w->chests[chest].x; ui->chestY = w->chests[chest].y;
+	ui->section = CUI_SEC_CHEST;
+}
+
+void ui_open_bank(InvUI *ui, const World *w, const Player *p, int which, int x, int y) {
+	if (!ui->open) ui_open(ui, w, p);
+	ui->chest = which;
+	ui->shop = 0;
+	ui->chestX = x; ui->chestY = y;
 	ui->section = CUI_SEC_CHEST;
 }
 
@@ -136,8 +156,10 @@ void ui_update(InvUI *ui, const World *w, const Player *p) {
 	if (ui->craftScroll > ui->craft.count - 1) ui->craftScroll = ((ui->craft.count - 1) / per) * per;
 	if (ui->craftScroll < 0) ui->craftScroll = 0;
 	if (ui->chest >= 0) {
-		const Chest *c = &w->chests[ui->chest];
-		if (!c->active || !edit_in_reach(p, c->x, c->y, 1)) ui->chest = -1;   // walked away (Player.chestX)
+		// walked away, or it was broken (Player.chestX)
+		int t = tile_type(world_tile(w, ui->chestX, ui->chestY));
+		int gone = ui->chest == CHEST_PIGGY ? t != 29 : ui->chest == CHEST_SAFE ? t != 97 : !w->chests[ui->chest].active;
+		if (gone || !edit_in_reach(p, ui->chestX, ui->chestY, 1)) { ui->chest = -1; sound_play(SND_MENU_CLOSE, -1, -1, 1); }
 	}
 	if (ui->section == CUI_SEC_CHEST && ui->chest < 0 && ui->shop <= 0) ui->section = CUI_SEC_ITEMS;
 	if (ui_console) {
@@ -165,7 +187,7 @@ static Slot *slot_at(InvUI *ui, World *w, Player *p, const Hit *h) {
 	case A_COIN:  return &p->inventory[40 + h->index];
 	case A_AMMO:  return &p->ammo[h->index];
 	case A_ARMOR: return &p->armor[h->index];
-	case A_CHEST: return ui->chest >= 0 ? &w->chests[ui->chest].item[h->index] : NULL;
+	case A_CHEST: return ui->chest >= 0 ? &open_items(ui, w, p)[h->index] : NULL;
 	case A_TRASH: return &ui->trash;
 	}
 	return NULL;
@@ -229,21 +251,22 @@ static int ui_click_inner(InvUI *ui, World *w, Player *p, float x, float y, int 
 		return craft_make(&ui->craft, w, p, ui->craft.list[h.index], &ui->held);
 	case A_LOOT:
 		if (ui->chest >= 0) {
-			Slot *c = w->chests[ui->chest].item;
+			Slot *c = open_items(ui, w, p);
 			for (int i = 0; i < CHEST_ITEMS; i++)
 				if (!slot_empty(&c[i])) c[i] = player_get_item(p, c[i]);
 		}
 		return 1;
 	case A_DEPOSIT:   // backpack only (not the hotbar or coins), like 1.0's Deposit All
-		if (ui->chest >= 0) move_all(&p->inventory[10], 30, w->chests[ui->chest].item, CHEST_ITEMS);
+		if (ui->chest >= 0) move_all(&p->inventory[10], 30, open_items(ui, w, p), CHEST_ITEMS);
 		return 1;
 	}
 	if (h.area == A_SHOP) {
 		Slot *it = &ui->shopItems[h.index];
 		click_sound = SND_COINS;
 		if (!slot_empty(&ui->held)) {                    // selling what's on the cursor
-			long v = item_def(ui->held.id)->value / 5 * ui->held.stack;
-			player_give_money(p, v < 1 ? 1 : v);
+			if (ui->held.id >= 71 && ui->held.id <= 74) return 0;   // (not money itself)
+			long v = (long)item_def(ui->held.id)->value / 5 * ui->held.stack;
+			if (item_def(ui->held.id)->value > 0) player_give_money(p, v < 1 ? 1 : v);
 			slot_clear(&ui->held);
 			return 1;
 		}
@@ -258,9 +281,10 @@ static int ui_click_inner(InvUI *ui, World *w, Player *p, float x, float y, int 
 	Slot *m = &ui->held;
 	if (take_one && ui->shop > 0 && h.area == A_INV && !slot_empty(s) && !(s->id >= 71 && s->id <= 74)) {
 		click_sound = SND_COINS;
-		long v = item_def(s->id)->value / 5 * s->stack;          // with a shop open: sell the stack
-		player_give_money(p, v < 1 ? 1 : v);
+		Slot sold = *s;                                          // with a shop open: sell the stack
 		slot_clear(s);
+		long v = (long)item_def(sold.id)->value / 5 * sold.stack;
+		if (item_def(sold.id)->value > 0) player_give_money(p, v < 1 ? 1 : v);
 		return 1;
 	}
 	if (take_one) {                                  // right click: one at a time onto the cursor
@@ -273,6 +297,8 @@ static int ui_click_inner(InvUI *ui, World *w, Player *p, float x, float y, int 
 		return 1;
 	}
 	if (!slot_accepts(h.area, h.index, m->id)) return 0;
+	if (h.area == A_ARMOR && h.index >= 3 && h.index < 8 && !slot_empty(m))   // one of each accessory (Main.AccCheck)
+		for (int k = 3; k < 8; k++) if (k != h.index && p->armor[k].id == m->id) return 0;
 	if (!slot_empty(m) && !slot_empty(s) && m->id == s->id && h.area != A_ARMOR) {
 		int max = item_max_stack(s->id);
 		if (s->stack < max) {                        // merge stacks
@@ -372,9 +398,9 @@ void ui_draw(const InvUI *ui, const Player *p, const World *w, float cx, float c
 		gx_overlay_text((int)bx, (int)chest_y() + 24, "B: buy", 170);
 		gx_overlay_text((int)bx, (int)chest_y() + 42, "C/Up: sell", 170);
 	} else if (ui->chest >= 0) {
-		const Chest *c = &w->chests[ui->chest];
+		const Slot *items = open_items(ui, w, p);
 		for (int i = 0; i < CHEST_ITEMS; i++)
-			draw_slot(back_for(A_CHEST, i), X0 + (i % 10) * PITCH, chest_y() + (i / 10) * PITCH, SC, &c->item[i], normal);
+			draw_slot(back_for(A_CHEST, i), X0 + (i % 10) * PITCH, chest_y() + (i / 10) * PITCH, SC, &items[i], normal);
 		float bx = X0 + 10 * PITCH + 6;
 		gx_overlay_text((int)bx, (int)chest_y(), "Loot All", 255);
 		gx_overlay_text((int)bx, (int)chest_y() + 24, "Deposit All", 255);
@@ -500,17 +526,17 @@ void ui_draw_hud(const InvUI *ui, const Player *p) {
 		                m >= 20 ? 0xFFFFFFFF : m <= 0 ? 0xFFFFFF40 : (0xFFFFFF00 | (u32)(64 + m * 9)));
 	}
 	// buffs: names and time left
-	static const char *bname[25] = { "", "Obsidian Skin", "Regeneration", "Swiftness", "Gills", "Ironskin",
+	static const char *bname[27] = { "", "Obsidian Skin", "Regeneration", "Swiftness", "Gills", "Ironskin",
 		"Mana Regeneration", "Magic Power", "Featherfall", "Spelunker", "Invisibility", "Shine", "Night Owl",
 		"Battle", "Thorns", "Water Walking", "Archery", "Hunter", "Gravitation", "Orb of Light", "Poisoned",
-		"Potion Sickness", "Darkness", "Cursed", "On Fire!" };
+		"Potion Sickness", "Darkness", "Cursed", "On Fire!", "Tipsy", "Well Fed" };
 	int by = (int)(Y0 + BOX + 24);
 	for (int k = 0; k < 10; k++) {
-		if (p->buffTime[k] <= 0 || p->buffType[k] <= 0 || p->buffType[k] >= 25) continue;
+		if (p->buffTime[k] <= 0 || p->buffType[k] <= 0 || p->buffType[k] > 26) continue;
 		char b[48];
 		int sec = p->buffTime[k] / 60;
 		snprintf(b, sizeof b, "%s %d:%02d", bname[p->buffType[k]], sec / 60, sec % 60);
-		int bad = p->buffType[k] >= 20;
+		int bad = p->buffType[k] >= 20 && p->buffType[k] <= 24;
 		gx_overlay_text_color(X0, by, b, bad ? 0xFF8080FF : 0xB4FFB4FF, 230);
 		by += 18;
 	}
@@ -1228,7 +1254,7 @@ static void cui_draw(const InvUI *ui, const Player *p, const World *w, float cx,
 		}
 	}
 	static const char *titles[4] = { "Crafting", "Inventory", "Chest", "Equipment" };
-	const char *title = ui->section == CUI_SEC_CHEST && ui->shop > 0 ? "Shop" : titles[ui->section];
+	const char *title = ui->section == CUI_SEC_CHEST ? open_name(ui) : titles[ui->section];
 	text_c(px_(ui, 432), py_(44) + 4, title, 255);
 
 	g_tip_player = p;
@@ -1280,7 +1306,7 @@ static void cui_draw(const InvUI *ui, const Player *p, const World *w, float cx,
 	case CUI_SEC_CHEST:
 		for (int i = 0; i < CHEST_ITEMS; i++) {
 			chest_slot(i, &sx, &sy);
-			const Slot *s = ui->shop > 0 ? &ui->shopItems[i] : (ui->chest >= 0 ? &w->chests[ui->chest].item[i] : NULL);
+			const Slot *s = ui->shop > 0 ? &ui->shopItems[i] : (ui->chest >= 0 ? &open_items(ui, w, p)[i] : NULL);
 			cui_slot(ui, ui->shop > 0 ? CUI_INVENTORY_BACK6 : CUI_INVENTORY_BACK5, sx, sy, 1.0f, s, 0xFFFFFFD2, 0xFFFFFFFF);
 		}
 		if (ui->shop <= 0) {
@@ -1362,7 +1388,7 @@ static void cui_draw(const InvUI *ui, const Player *p, const World *w, float cx,
 			}
 			text_c(px_(ui, gx0 + bw / 2), py_(gy0 + 3 * 50 + 4), "Ingredients", 230);
 			// the crafting station it needs (white when near, red when not)
-			if (rc->ntiles > 0 && rc->tiles[0] >= 0 || rc->needWater) {
+			if ((rc->ntiles > 0 && rc->tiles[0] >= 0) || rc->needWater) {
 				int t = rc->ntiles > 0 ? rc->tiles[0] : -1, item = 0;
 				const char *name = "Water";
 				static const struct { int tile, item; const char *name; } st[] = {

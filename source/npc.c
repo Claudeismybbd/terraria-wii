@@ -235,6 +235,94 @@ int rt_proj_kill_wall(int x, int y) {
 }
 
 static Player *real_player;
+
+// ---- the goblin army (Main.StartInvasion, UpdateInvasion, InvasionWarning) ----
+static int invasion_warn;
+static void invasion_warning(void) {
+	if (!n_Main_invasionType) return;
+	if (n_Main_invasionSize <= 0) rt_new_text("The goblin army has been defeated!");
+	else if (n_Main_invasionX < n_Main_spawnTileX) rt_new_text("A goblin army is approaching from the west!");
+	else if (n_Main_invasionX > n_Main_spawnTileX) rt_new_text("A goblin army is approaching from the east!");
+	else rt_new_text("The goblin army has arrived!");
+}
+void rt_start_invasion(void) {
+	if (n_Main_invasionType || n_Main_invasionDelay || !real_player) return;
+	if (real_player->statLifeMax < 200) return;          // they only come for players with 200 life
+	n_Main_invasionType = 1;
+	n_Main_invasionSize = 150;                            // 100 + 50 for each such player
+	invasion_warn = 0;
+	n_Main_invasionX = rand_next(0, 2) == 0 ? 0 : g_Main_maxTilesX;
+}
+int npc_invaded(void) { return n_Main_invasionType != 0; }
+void npc_goblins(void) {
+	if (n_Main_invasionType) return;
+	n_Main_invasionDelay = 0;
+	rt_start_invasion();
+}
+static void invasion_update(void) {
+	if (n_Main_invasionType <= 0) return;
+	if (n_Main_invasionSize <= 0) { invasion_warning(); n_Main_invasionType = 0; n_Main_invasionDelay = 7; }
+	if (n_Main_invasionX == n_Main_spawnTileX) return;
+	float step = 0.2f;
+	if (n_Main_invasionX > n_Main_spawnTileX) {
+		n_Main_invasionX -= step;
+		if (n_Main_invasionX <= n_Main_spawnTileX) { n_Main_invasionX = n_Main_spawnTileX; invasion_warning(); }
+		else invasion_warn--;
+	} else {
+		n_Main_invasionX += step;
+		if (n_Main_invasionX >= n_Main_spawnTileX) { n_Main_invasionX = n_Main_spawnTileX; invasion_warning(); }
+		else invasion_warn--;
+	}
+	if (invasion_warn <= 0) { invasion_warn = 3600; invasion_warning(); }
+}
+
+// Tombstones: the sign under them (Projectile.AI style 17)
+int rt_read_sign(int x, int y) { return npc_world ? world_read_sign(npc_world, x, y) : -1; }
+void rt_text_sign(int i, const char *text) { if (npc_world && text) world_set_sign_text(npc_world, i, text); }
+
+// Player.ItemCheck: buckets. An empty one scoops up a tile's liquid (topped up from the tiles
+// around it), a full one pours a full tile.
+int npc_bucket(int bucket, int x, int y) {
+	const World *w = npc_world;
+	if (!w || x < 2 || y < 2 || x >= w->width - 2 || y >= w->height - 2) return 0;
+	nt_last_ok = 0;
+	VTile *t = nt_get(x, y);
+	if (bucket == 205) {
+		int lava = t->lava, sum = 0, have = t->liquid;
+		for (int i = x - 1; i <= x + 1; i++)
+			for (int j = y - 1; j <= y + 1; j++) { VTile *n = nt_get(i, j); if (n->lava == lava) sum += n->liquid; }
+		if (have <= 0 || sum <= 100) return 0;
+		t = nt_get(x, y);
+		t->liquid = 0; t->lava = 0;
+		nt_store(t);
+		Liquid_AddWater(x, y);
+		for (int i = x - 1; i <= x + 1; i++)
+			for (int j = y - 1; j <= y + 1; j++) {
+				if (have >= 256) continue;
+				VTile *n = nt_get(i, j);
+				if (n->lava != lava || n->liquid <= 0) continue;
+				int take = n->liquid;
+				if (take + have > 255) take = 255 - have;
+				have += take;
+				n->liquid -= take;
+				n->lava = n->liquid ? lava : 0;
+				nt_store(n);
+				Liquid_AddWater(i, j);
+			}
+		npc_liquid_changed = 1;
+		return lava ? 207 : 206;
+	}
+	int lava = bucket == 207;
+	if (t->liquid >= 200) return 0;
+	if (t->active && tileSolid[t->type] && !tileSolidTop[t->type]) return 0;
+	if (t->liquid && (t->lava != 0) != lava) return 0;
+	t->liquid = 255; t->lava = lava;
+	nt_store(t);
+	Liquid_AddWater(x, y);
+	npc_liquid_changed = 1;
+	return 205;
+}
+
 int rt_player_hurt(struct GPlayer *pl, int damage, int hitDirection, int pvp, int quiet, const char *deathText, int crit) {
 	(void)pvp; (void)quiet; (void)deathText; (void)crit;
 	if (pl != &g_player[0] || !real_player) return 0;
@@ -275,7 +363,7 @@ static int ends(const char *t, size_t n, const char *suf) { size_t k = strlen(su
 void rt_new_text(const char *text) {
 	if (!text) return;
 	size_t n = strlen(text);
-	if (ends(text, n, " has awoken!") || ends(text, n, " has been defeated!")) chat_new_text(text, 175, 75, 255);
+	if (ends(text, n, " has awoken!") || ends(text, n, " has been defeated!") || strstr(text, "goblin army")) chat_new_text(text, 175, 75, 255);
 	else if (ends(text, n, " was slain...")) chat_new_text(text, 255, 25, 25);           // a town NPC
 	else if (ends(text, n, " has arrived!")) chat_new_text(text, 50, 125, 255);           // moved in
 	else chat_new_text(text, 50, 255, 130);              // the evil presence, the Blood Moon
@@ -415,6 +503,9 @@ void npc_world_begin(World *w) {
 	n_Main_dungeonX = w->dungeonX;
 	n_Main_dungeonY = w->dungeonY;
 	n_Main_moonPhase = w->moonPhase;
+	n_Main_invasionType = n_Main_invasionSize = n_Main_invasionDelay = invasion_warn = 0;
+	n_Main_invasionX = 0;
+	npc_talk = -1;
 	n_NPC_downedBoss1 = w->downedBoss[0];
 	n_NPC_downedBoss2 = w->downedBoss[1];
 	n_NPC_downedBoss3 = w->downedBoss[2];
@@ -506,6 +597,7 @@ void npc_update(World *w, Player *p) {
 	n_Main_dayTime = w->dayTime;
 	n_Main_bloodMoon = w->bloodMoon;
 	n_Main_moonPhase = w->moonPhase;
+	invasion_update();
 	Main_UpdateTime();
 	g_WorldGen_spawnMeteor = n_WorldGen_spawnMeteor;   // (UpdateTime drops the meteor at night)
 	w->time = n_Main_time;
@@ -612,6 +704,14 @@ void npc_spawn_boss(int type) {
 		int dir = rand_next(0, 2) ? 1 : -1;
 		NPC_NewNPC((int)(pl->position.X + dir * 40 * 16), (int)(pl->position.Y - 25 * 16), 35, 0);
 		rt_new_text("Skeletron has awoken!");
+		return;
+	}
+	if (type == 50) {
+		// King Slime only turns up by himself in the game. From off-screen he hops so slowly that he
+		// gives up before arriving, so the boss test drops him in about 40 blocks away
+		const GPlayer *pl = &g_player[0];
+		int dir = rand_next(0, 2) ? 1 : -1;
+		NPC_NewNPC((int)(pl->position.X + dir * 40 * 16), (int)(pl->position.Y - 25 * 16), 50, 0);
 		return;
 	}
 	NPC_SpawnOnPlayer(0, type);

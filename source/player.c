@@ -129,6 +129,13 @@ int player_load(Player *p, const char *path) {
 		}
 	}
 	p->itemsEnd = pos;
+	memset(p->buffType, 0, sizeof p->buffType);
+	memset(p->buffTime, 0, sizeof p->buffTime);
+	if (release >= 11) {                          // the potions still working when it was saved
+		NEED(80);
+		for (int k = 0; k < 10; k++) { p->buffType[k] = I32(); p->buffTime[k] = I32(); }
+		for (int k = 0; k < 10; k++) if (p->buffType[k] < 0 || p->buffType[k] > 26) p->buffType[k] = p->buffTime[k] = 0;
+	}
 	p->release = release;
 	p->selectedItem = 0;
 	free(p->raw);
@@ -170,10 +177,16 @@ int player_save(const Player *p, const char *path) {
 			}
 		}
 	}
-	// after the items: the buffs as they were, the spawn list (with a new bed first), the rest
+	// after the items: the buffs, the spawn list (with a new bed first), the rest
 	long bstart = p->itemsEnd, bend = spawn_list_start(p);
 	if (bend > p->rawLen) bend = p->rawLen;
 	memcpy(d + pos, p->raw + bstart, bend - bstart);
+	if (bend - bstart == 80)
+		for (int k = 0; k < 10; k++) {
+			int32_t v[2] = { p->buffType[k], p->buffTime[k] };
+			for (int q = 0; q < 2; q++)
+				for (int b = 0; b < 4; b++) d[pos + k * 8 + q * 4 + b] = (uint8_t)(v[q] >> (8 * b));
+		}
 	pos += bend - bstart;
 	long after;
 	pos = write_spawns(p, d, pos, &after);
@@ -690,6 +703,7 @@ void player_update(Player *p, const World *w, PlayerControls *c) {
 					p->vy += 0.01f;
 				}
 				p->releaseJump = 0;
+				if (p->doubleJump) p->jumpAgain = 1;       // the bottle's jump is ready again
 				c->releaseHooks = 1;
 			}
 		} else {
@@ -738,11 +752,12 @@ void player_update(Player *p, const World *w, PlayerControls *c) {
 	}
 
 	// water
-	int lava = 0;
+	int lava = 0, splash = 0;
 	if (collision_wet(w, p->px, p->py, p->width, p->height, &lava)) {
 		if (lava) p->lavaWet = 1;
 		if (!p->wet && !p->wetCount) {
 			p->wetCount = 10;
+			splash = 1;
 			sound_play(SND_SPLASH, (int)p->px, (int)p->py, p->lavaWet ? 1 : 0);
 		}
 		p->wet = 1;
@@ -751,8 +766,18 @@ void player_update(Player *p, const World *w, PlayerControls *c) {
 		if (p->jump > jumpHeight / 5) p->jump = jumpHeight / 5;
 		if (!p->wetCount) {
 			p->wetCount = 10;
+			splash = 1;
 			sound_play(SND_SPLASH, (int)p->px, (int)p->py, p->lavaWet ? 1 : 0);
 		}
+	}
+	for (int k = 0; splash && k < (p->lavaWet ? 20 : 50); k++) {   // drops fly up, diving in and coming out
+		int d = Dust_NewDust(v2(p->px - 6.0f, p->py + p->height / 2 - 8.0f), p->width + 12, 24, p->lavaWet ? 35 : 33, 0, 0, 0, 0, 1.0);
+		if (d < 0 || d >= MAX_DUST) break;
+		g_dust[d].velocity.Y -= p->lavaWet ? 1.5f : 4.0f;
+		g_dust[d].velocity.X *= 2.5f;
+		g_dust[d].scale = 1.3f;
+		g_dust[d].alpha = 100;
+		g_dust[d].noGravity = 1;
 	}
 	if (!p->wet) p->lavaWet = 0;
 	if (p->wetCount > 0) p->wetCount--;

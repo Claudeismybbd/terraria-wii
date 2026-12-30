@@ -58,11 +58,46 @@ static GXRModeObj *rmode;
 static u32 *xfb[2];
 static int  cur_fb;
 static int  scr_w, scr_h;          // in pixels
-static u32 *fb;                    // buffer being drawn this frame (2 pixels per u32)
+static u32 *fb;                    // buffer the CPU draws in this frame (2 pixels per u32)
+static u32 *gpu_fb;                // where the GPU puts its frames (the same, except in 240p)
+static int  crt240;                // 240p for CRT TVs (Settings: Picture)
+static GXRModeObj *base_mode;
+
+static void video_next_buffer(void) {
+	gpu_fb = xfb[cur_fb];
+	fb = crt240 ? gx_capture_buffer() : gpu_fb;
+}
+
+// Switch between the TV's normal mode and 240p
+static void video_set_240p(int on) {
+	GXRModeObj *low = &TVNtsc240Ds;
+	switch (VIDEO_GetCurrentTvMode()) {
+	case VI_PAL: low = &TVPal264Ds; break;
+	case VI_EURGB60: low = &TVEurgb60Hz240Ds; break;
+	case VI_MPAL: low = &TVMpal240Ds; break;
+	}
+	crt240 = on;
+	rmode = on ? low : base_mode;
+	VIDEO_SetBlack(true);
+	VIDEO_Flush();
+	VIDEO_WaitVSync();
+	VIDEO_Configure(rmode);
+	for (int i = 0; i < 2; i++) VIDEO_ClearFrameBuffer(rmode, xfb[i], COLOR_BLACK);
+	gx_set_output(rmode, on);
+	VIDEO_SetNextFramebuffer(xfb[0]);
+	VIDEO_SetBlack(false);
+	VIDEO_Flush();
+	VIDEO_WaitVSync();
+	VIDEO_WaitVSync();
+	cur_fb = 1;
+	video_next_buffer();
+}
 
 static void video_init(void) {
 	VIDEO_Init();
 	rmode = VIDEO_GetPreferredMode(NULL);
+	if (rmode->efbHeight != rmode->xfbHeight && rmode->xfbHeight > 528) rmode = &TVPal528IntDf;   // 50 Hz: a mode as tall as what's drawn
+	base_mode = rmode;
 	for (int i = 0; i < 2; i++)
 		xfb[i] = (u32 *)MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
 	VIDEO_Configure(rmode);
@@ -74,17 +109,25 @@ static void video_init(void) {
 	scr_w = rmode->fbWidth;
 	scr_h = rmode->xfbHeight;
 	cur_fb = 1;
-	fb = xfb[cur_fb];
+	video_next_buffer();
 	gx_init(rmode, xfb[0]);
 }
 
 static void video_present(void) {
-	DCFlushRange(fb, scr_w * scr_h * 2);
-	VIDEO_SetNextFramebuffer(fb);
+	if (!gx_took_frame() && crt240) {              // drawn by the CPU (the map): pairs of lines become one
+		int n = scr_w / 2;
+		for (int y = 0; y < rmode->xfbHeight; y++) {
+			const u32 *a = fb + y * 2 * n, *b = a + n;
+			u32 *o = gpu_fb + y * n;
+			for (int x = 0; x < n; x++) o[x] = (((a[x] ^ b[x]) & 0xFEFEFEFE) >> 1) + (a[x] & b[x]);
+		}
+		DCFlushRange(fb, scr_w * scr_h * 2);     // (the GPU uses this memory too)
+	}
+	VIDEO_SetNextFramebuffer(gpu_fb);
 	VIDEO_Flush();
 	VIDEO_WaitVSync();
 	cur_fb ^= 1;
-	fb = xfb[cur_fb];
+	video_next_buffer();
 }
 
 // The Wii framebuffer is YUV: each u32 holds 2 pixels as Y1 Cb Y2 Cr.
@@ -156,7 +199,8 @@ static void textf(int x, int y, int bright, const char *fmt, ...) {
 enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_A = 16, K_B = 32,
        K_PLUS = 64, K_MINUS = 128, K_HOME = 256, K_ONE = 512, K_TWO = 1024, K_ALT = 2048,
        K_Z = 4096, K_C = 8192,
-       K_GL = 16384, K_GR = 32768, K_GZ = 65536 };    // GameCube L / R / Z while the console menu is open                 // Nunchuk Z / C on their own (crafting categories in the menu)
+       K_GL = 16384, K_GR = 32768, K_GZ = 65536,
+       K_START = 131072 };   // K_GL/R/Z: GameCube L / R / Z while the console menu is open; K_START: GameCube Start (it also sets K_HOME)
 static int input_menu;                            // the console menu is open: Z doesn't jump
 static u32 keys_held, keys_down;
 static float cursor_x = 320, cursor_y = 240;   // pointer position on screen
@@ -234,6 +278,7 @@ static void input_scan(void) {
 	if (w & WPAD_NUNCHUK_BUTTON_Z) k |= input_menu ? K_Z : (K_A | K_Z);   // Nunchuk Z also jumps
 	if (w & WPAD_NUNCHUK_BUTTON_C) k |= K_C;
 	if ((w & WPAD_BUTTON_HOME)  || (g & PAD_BUTTON_START)) k |= K_HOME;
+	if (g & PAD_BUTTON_START) k |= K_START;
 	if ((w & WPAD_BUTTON_1)     || (g & PAD_BUTTON_Y))     k |= K_ONE;
 	if ((w & WPAD_BUTTON_2)     || (g & PAD_TRIGGER_Z))    k |= K_TWO;
 	if ((w & WPAD_NUNCHUK_BUTTON_C) || (w & WPAD_BUTTON_UP) || (g & PAD_BUTTON_X)) k |= K_ALT;
@@ -259,10 +304,6 @@ static void input_scan(void) {
 			stick_cursor = 1;                         // the C-stick takes over (Player.UpdateMouse)
 			cursor_valid = 1;
 		}
-		if (!stick_cursor) {
-			cursor_x += cstick_x * 7;
-			cursor_y -= cstick_y * 7;
-		}
 	}
 	if (cursor_x < 0) cursor_x = 0;
 	if (cursor_y < 0) cursor_y = 0;
@@ -283,7 +324,7 @@ static void find_files(FileList *list, const char *ext, const char *const *dirs,
 		struct dirent *e;
 		while ((e = readdir(dir)) && list->count < MAX_FILES) {
 			size_t n = strlen(e->d_name);
-			if (n > 4 && strcasecmp(e->d_name + n - 4, ext) == 0)
+			if (e->d_name[0] != '.' && n > 4 && strcasecmp(e->d_name + n - 4, ext) == 0)
 				snprintf(list->path[list->count++], 256, "%s/%s", dirs[d], e->d_name);
 		}
 		closedir(dir);
@@ -426,7 +467,8 @@ static int run_door(World *w, Player *p, int tx, int ty) {
 }
 
 // ---- pause menu ----
-enum { PAUSE_RESUME, PAUSE_SAVE, PAUSE_SAVE_QUIT, PAUSE_QUIT, PAUSE_FREECAM, PAUSE_TIME, PAUSE_BOSS, PAUSE_CURSOR, PAUSE_UI };
+enum { PAUSE_RESUME, PAUSE_SAVE, PAUSE_SAVE_QUIT, PAUSE_QUIT, PAUSE_CURSOR, PAUSE_UI, PAUSE_FREECAM, PAUSE_TIME, PAUSE_BOSS, PAUSE_COUNT };
+static int dev_options;                   // Settings: free camera, skipping time, boss test, coordinates
 
 // ---- boss test menu: summon each 1.0.6 boss and get gear to fight it ----
 static void give(Player *p, const char *name, int stack) {
@@ -531,21 +573,25 @@ static int pause_menu(World *w, Player *p, const char *path, int *dirty, int *fr
 	static char msg[200];
 	msg[0] = 0;
 	for (;;) {
-		const char *items[9];
+		const char *names[PAUSE_COUNT] = { 0 }, *items[PAUSE_COUNT];
+		int ids[PAUSE_COUNT], n = 0;
 		static char timeitem[64];
-		snprintf(timeitem, sizeof timeitem, "Skip to %s", w->dayTime ? "night" : "morning");
-		items[PAUSE_RESUME] = "Back to the game";
-		items[PAUSE_SAVE] = "Save the world";
-		items[PAUSE_SAVE_QUIT] = "Save and go back to the menu";
-		items[PAUSE_QUIT] = *dirty ? "Go back to the menu WITHOUT saving" : "Go back to the menu";
-		items[PAUSE_FREECAM] = *free_cam ? "Back to the player (leave free camera)" : "Free camera (look around)";
-		items[PAUSE_TIME] = timeitem;
-		items[PAUSE_BOSS] = "Boss test...";
-		items[PAUSE_CURSOR] = cursor_smart ? "Cursor: smart (switch to normal)" : "Cursor: normal (switch to smart)";
-		int has_ui = gx_load_ui_pack("") > 0;      // ui_console.pak installed?
-		items[PAUSE_UI] = ui_console ? "Inventory look: console (switch to PC)" : "Inventory look: PC (switch to console)";
-		int pick = list_menu("Paused (Up/Down, A to choose, HOME to go back):", items, has_ui ? 9 : 8, "", "",
-		                     msg[0] ? msg : NULL);
+		snprintf(timeitem, sizeof timeitem, "Dev: skip to %s", w->dayTime ? "night" : "morning");
+		names[PAUSE_RESUME] = "Back to the game";
+		names[PAUSE_SAVE] = "Save the world";
+		names[PAUSE_SAVE_QUIT] = "Save and go back to the menu";
+		names[PAUSE_QUIT] = *dirty ? "Go back to the menu WITHOUT saving" : "Go back to the menu";
+		names[PAUSE_CURSOR] = cursor_smart ? "Cursor: smart (switch to normal)" : "Cursor: normal (switch to smart)";
+		if (gx_load_ui_pack("") > 0)                // ui_console.pak installed?
+			names[PAUSE_UI] = ui_console ? "Inventory look: console (switch to PC)" : "Inventory look: PC (switch to console)";
+		if (dev_options) {
+			names[PAUSE_FREECAM] = *free_cam ? "Dev: leave free camera" : "Dev: free camera";
+			names[PAUSE_TIME] = timeitem;
+			names[PAUSE_BOSS] = "Dev: boss test...";
+		}
+		for (int i = 0; i < PAUSE_COUNT; i++) if (names[i]) { items[n] = names[i]; ids[n++] = i; }
+		int pick = list_menu("Paused (Up/Down, A to choose, HOME to go back):", items, n, "", "", msg[0] ? msg : NULL);
+		if (pick >= 0) pick = ids[pick];
 		if (pick < 0 || pick == PAUSE_RESUME) return 1;
 		if (pick == PAUSE_SAVE) { if (save_world(w, p, path, msg, sizeof msg)) *dirty = 0; continue; }
 		if (pick == PAUSE_SAVE_QUIT) {
@@ -556,7 +602,11 @@ static int pause_menu(World *w, Player *p, const char *path, int *dirty, int *fr
 		if (pick == PAUSE_UI) { ui_console ^= 1; continue; }
 		if (pick == PAUSE_CURSOR) { cursor_smart ^= 1; cursor_console_reset(); continue; }
 		if (pick == PAUSE_BOSS) { if (boss_menu(w, p, msg, sizeof msg)) return 1; continue; }
-		if (pick == PAUSE_QUIT) return 0;
+		if (pick == PAUSE_QUIT) {
+			static const char *sure[2] = { "No, keep playing", "Yes, leave without saving" };
+			if (*dirty && list_menu("Leave without saving?", sure, 2, "", "", "Everything since the last save will be lost.") != 1) continue;
+			return 0;
+		}
 		if (pick == PAUSE_TIME) {
 			// Main.UpdateTime switches day and night on the next frame
 			if (w->dayTime) w->time = 54000.0; else w->time = 32400.0;
@@ -622,6 +672,8 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 	p->dead = 0; p->immune = 0;
 	if (p->statLife <= 0) p->statLife = p->statLifeMax;
 	memset(combat_text, 0, sizeof combat_text);
+	memset(item_text, 0, sizeof item_text);
+	memset(chat_line, 0, sizeof chat_line);
 	// camera = world tile at the screen centre, in 1/256 tiles
 	long cam_x = 0, cam_y = 0;
 	static const int zoom_cycle[] = { 7, 8, 6, 4, 2 };   // 16 px, 32 px, 8 px, map, far map
@@ -630,7 +682,9 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 	for (;;) {
 		input_scan();
 		if (keys_down & K_HOME) {
-			if (!pause_menu(w, p, path, &dirty, &free_cam)) { ui_close(&ui, p); return; }
+			ui_close(&ui, p);                      // (what's on the cursor goes back, so it's in the save)
+			ui.talk = -1;
+			if (!pause_menu(w, p, path, &dirty, &free_cam)) return;
 			gx_world_changed();
 			continue;
 		}
@@ -742,6 +796,8 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		if (cam_x > (long)w->width << 8)  cam_x = (long)w->width << 8;
 		if (cam_y > (long)w->height << 8) cam_y = (long)w->height << 8;
 
+		if ((crt240 || gx_filter) && ppt >= 4096) cam_y &= ~31L;   // the art's pixels (2 x 2) stay on whole scanlines
+
 		// the console's cursor (Player.UpdateMouse / UpdateMouseSmart): smart cursor snaps to the
 		// block, tree, wall or spot the item can use in the aimed direction; the C-stick moves a
 		// cursor that stays with the player
@@ -812,11 +868,31 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		// right click on the world: chests and doors
 		int townie = (keys_down & K_ALT) && !menu && cursor_valid && !free_cam && !over_ui ? npc_town_at(p, wx, wy) : -1;
 		if (townie >= 0) {
+			ui.chest = -1;
 			ui_talk(&ui, townie, npc_chat(townie));
 		} else if ((keys_down & K_ALT) && !menu && cursor_valid && !free_cam && !over_ui && edit_in_reach(p, tx, ty, 0)) {
 			int ci = chest_at(w, tx, ty);
 			int tt = tile_type(world_tile(w, tx, ty));
-			if (tt == 55 || tt == 85) {                  // a sign: read it (Sign.ReadSign)
+			int fx50 = 0, fy50 = 0;
+			if (tt == 50) world_saved_frame(w, tx, ty, &fx50, &fy50);
+			if (tt == 4 || tt == 13 || tt == 33 || tt == 49 || (tt == 50 && fx50 == 90)) {
+				if (edit_kill_tile(w, tx, ty)) { dirty = 1; gx_world_changed(); }   // torches, bottles, candles: picked up
+			} else if (tt == 104) {                      // a Grandfather Clock
+				char ct[16], line[40];
+				world_time_text(w, ct, sizeof ct);
+				snprintf(line, sizeof line, "Time: %s", ct);
+				chat_new_text(line, 255, 240, 20);
+			} else if (tt == 29 || tt == 97) {           // the piggy bank and the safe
+				int fx = 0, fy = 0, which = tt == 29 ? CHEST_PIGGY : CHEST_SAFE;
+				world_saved_frame(w, tx, ty, &fx, &fy);
+				if (ui.chest == which) { ui.chest = -1; sound_play(SND_MENU_CLOSE, -1, -1, 1); }
+				else {
+					sound_play(ui.chest >= 0 ? SND_MENU_TICK : SND_MENU_OPEN, -1, -1, 1);
+					ui.talk = -1;
+					ui_open_bank(&ui, w, p, which, tx - (fx / 18) % 2, ty - fy / 18);
+					dirty = 1;
+				}
+			} else if (tt == 55 || tt == 85) {           // a sign: read it (Sign.ReadSign)
 				int si = world_read_sign(w, tx, ty);
 				if (si >= 0 && ui.talk == SIGN_TALK && ui.sign == si) {
 					ui.talk = -1; ui.sign = -1; sound_play(SND_MENU_CLOSE, -1, -1, 1);
@@ -836,6 +912,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 				if (ui.chest == ci) { ui.chest = -1; sound_play(SND_MENU_CLOSE, -1, -1, 1); }
 				else if (chest_unlock(w, p, ci, note, sizeof note)) {
 					sound_play(ui.chest >= 0 ? SND_MENU_TICK : SND_MENU_OPEN, -1, -1, 1);
+					ui.talk = -1;
 					ui_open_chest(&ui, w, p, ci);
 					dirty = 1;
 				}
@@ -859,6 +936,20 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		if (npc_world_changed) { npc_world_changed = 0; gx_world_changed(); dirty = 1; }
 		if (npc_liquid_changed) { npc_liquid_changed = 0; gx_liquid_changed(); dirty = 1; }
 		if (p->dead && ui.open) ui_close(&ui, p);
+		if (p->goneForGood) {                      // hardcore (Player.KillMeForGood): the character is deleted
+			if (player_path) {
+				char bak[300];
+				snprintf(bak, sizeof bak, "%s.bak", player_path);
+				remove(player_path);
+				remove(bak);
+				player_path = NULL;
+			}
+			if (--p->respawnTimer <= 0) {          // then back to the menu, with the world saved
+				char m[200];
+				save_world(w, p, path, m, sizeof m);
+				return;
+			}
+		}
 		drops_update(w, p);
 		ui_update(&ui, w, p);
 		ui_talk_update(&ui, w, p);
@@ -873,7 +964,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 			}
 		}
 		// Main.autoSave: the world and character every 10 minutes
-		if (auto_save && !p->dead && ++autosave_frames >= 60 * 60 * 10) {
+		if (auto_save && !p->dead && slot_empty(&ui.held) && ++autosave_frames >= 60 * 60 * 10) {
 			autosave_frames = 0;
 			static char amsg[200];
 			if (save_world(w, p, path, amsg, sizeof amsg)) dirty = 0;
@@ -881,7 +972,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 
 		use_gx = ppt >= TEXTURED_FROM && gx_textures_loaded();
 		if (use_gx) {
-			gx_draw_world(w, cam_x, cam_y, ppt / 256, fb);
+			gx_draw_world(w, cam_x, cam_y, ppt / 256, gpu_fb);
 			gx_draw_npcs(cam_x, cam_y, ppt / 256);
 			gx_draw_drops(cam_x, cam_y, ppt / 256);
 			gx_draw_projectiles(cam_x, cam_y, ppt / 256);
@@ -917,7 +1008,9 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		                    pty < w->height - 204 ? "Caverns" : "Underworld";
 		char clock[16];
 		world_time_text(w, clock, sizeof clock);
-		textf(16, scr_h - 36, 255, "%s in %s  (%d, %d)  %s  %s%s%s", p->name, w->name, ptx, pty, layer, clock,
+		char where[40] = "";
+		if (dev_options) snprintf(where, sizeof where, "  (%d, %d)", ptx, pty);
+		textf(16, scr_h - 36, 255, "%s in %s%s  %s  %s%s%s", p->name, w->name, where, layer, clock,
 		      p->wet ? (p->lavaWet ? "  [lava]" : "  [water]") : "", dirty ? "  *unsaved*" : "");
 		// chat lines (Main.NewText) above the info bar, newest at the bottom, like the game's
 		if (use_gx) for (int i = 0; i < CHAT_LINES; i++) {
@@ -928,11 +1021,14 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		if (note_time > 0) { note_time--; textf(16, scr_h - 18, 255, "%s", note); }
 		else if (npc_message_time > 0) textf(16, scr_h - 18, 255, "%s", npc_message);
 		else if (free_cam)
-			textf(16, scr_h - 18, 170, "FREE CAMERA  D-pad move  B fast  A put player here  HOME menu");
+			textf(16, scr_h - 18, 170, ui_gc_labels ? "FREE CAMERA  Stick move  B fast  A put player here  START menu"
+			                                           : "FREE CAMERA  D-pad move  B fast  A put player here  HOME menu");
 		else if (ui.open)
-			textf(16, scr_h - 18, 170, "B take/put/craft  C or Up: take one  1 close  point outside to throw");
+			textf(16, scr_h - 18, 170, ui_gc_labels ? "B take/put/craft  X take one  Y close  point outside to throw"
+			                                           : "B take/put/craft  C or Up: take one  1 close  point outside to throw");
 		else
-			textf(16, scr_h - 18, 170, "B use  A jump  +/- item  1 inventory  C/Up open  2 zoom  HOME menu");
+			textf(16, scr_h - 18, 170, ui_gc_labels ? "B use  A jump  L/R item  Y inventory  X open/talk  Z zoom  START menu"
+			                                           : "B use  A jump  -/+ item  1 inventory  C/Up open/talk  2 zoom  HOME menu");
 
 		if (use_gx) {
 			if (ui.open) {
@@ -942,7 +1038,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 			else ui_draw_hud(&ui, p);
 			ui_draw_chat(&ui, p, cursor_x, cursor_y);
 			if (p->dead) {                         // Main.DrawInterface: "You were slain..."
-				const char *t = "You were slain...";
+				const char *t = p->goneForGood ? "You were slain... for good." : "You were slain...";
 				gx_overlay_text_color(scr_w / 2 - gx_text_width(t) / 2, scr_h / 2 - 40, t, 0xE11919FF, 255);
 			}
 			if (free_cam) {                        // crosshair at the centre
@@ -957,7 +1053,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 			textf(20, 20, 255, "%s", slot_empty(held) ? "(empty hand)" : item_name(held->id));
 			if (cursor_valid && !free_cam) fill_rect((int)cursor_x - 2, (int)cursor_y - 2, 5, 5, 0xFF325F);
 		}
-		if (use_gx) gx_finish(fb);
+		if (use_gx) gx_finish(gpu_fb);
 		use_gx = 0;
 		video_present();
 	}
@@ -980,14 +1076,14 @@ static int keyboard(const char *title, char *out, int cap) {
 	for (;;) {
 		input_scan();
 		sound_music(menu_music);
-		if (keys_down & K_HOME) { sound_play(SND_MENU_CLOSE, -1, -1, 1); return 0; }
+		if ((keys_down & K_HOME) && !(keys_down & K_START)) { sound_play(SND_MENU_CLOSE, -1, -1, 1); return 0; }
 		int moved = 0;
 		if (keys_down & K_LEFT)  { cx = (cx + ncols - 1) % ncols; moved = 1; }
 		if (keys_down & K_RIGHT) { cx = (cx + 1) % ncols; moved = 1; }
 		if (keys_down & K_UP)    { cy = (cy + nrows - 1) % nrows; moved = 1; }
 		if (keys_down & K_DOWN)  { cy = (cy + 1) % nrows; moved = 1; }
 		if (moved) sound_play(SND_MENU_TICK, -1, -1, 1);
-		int ok = (keys_down & K_PLUS) != 0;
+		int ok = (keys_down & (K_PLUS | K_START)) != 0;
 		if (keys_down & K_B) { if (len) out[--len] = 0; sound_play(SND_MENU_TICK, -1, -1, 1); }
 		if (keys_down & K_A) {
 			if (cy == nrows - 1) {                      // bottom row: delete | OK
@@ -1186,6 +1282,7 @@ static void load_settings(void) {
 	FILE *f = fopen(settings_path, "r");
 	if (!f) return;
 	char line[96];
+	int saved_240 = 0;
 	while (fgets(line, sizeof line, f)) {
 		int a, b, c;
 		if (sscanf(line, "cursor %d %d %d", &a, &b, &c) == 3) { menu_mouse_color.r = a & 255; menu_mouse_color.g = b & 255; menu_mouse_color.b = c & 255; }
@@ -1193,14 +1290,19 @@ static void load_settings(void) {
 		else if (sscanf(line, "music %d", &a) == 1 && a >= 0 && a <= 100) music_volume = a;
 		else if (sscanf(line, "pickuptext %d", &a) == 1) show_item_text = a != 0;
 		else if (sscanf(line, "autosave %d", &a) == 1) auto_save = a != 0;
+		else if (sscanf(line, "devoptions %d", &a) == 1) dev_options = a != 0;
+		else if (sscanf(line, "crt240 %d", &a) == 1) saved_240 = a != 0;
+		else if (sscanf(line, "filter %d", &a) == 1 && a >= 0 && a < FILTER_COUNT) gx_filter = a;
 	}
 	fclose(f);
+	input_scan();                              // hold B while starting to get the normal picture back
+	if (saved_240 && !(keys_held & K_B)) video_set_240p(1);
 }
 static void save_settings(void) {                  // Main.SaveSettings
 	FILE *f = fopen(settings_path, "w");
 	if (!f) return;
-	fprintf(f, "cursor %d %d %d\nsound %d\nmusic %d\npickuptext %d\nautosave %d\n", menu_mouse_color.r, menu_mouse_color.g,
-	        menu_mouse_color.b, sound_volume, music_volume, show_item_text, auto_save);
+	fprintf(f, "cursor %d %d %d\nsound %d\nmusic %d\npickuptext %d\nautosave %d\ncrt240 %d\nfilter %d\ndevoptions %d\n", menu_mouse_color.r, menu_mouse_color.g,
+	        menu_mouse_color.b, sound_volume, music_volume, show_item_text, auto_save, crt240, gx_filter, dev_options);
 	fclose(f);
 }
 
@@ -1249,6 +1351,7 @@ static int cur_player = -1;               // the character playing
 static Player newp;                       // the character being made
 static char new_world_name[64];
 static int new_size;
+static int keep_time;                     // frames left to say 240p works
 static char status_text[160];
 static char mmessage[200];
 static int message_back = 0;
@@ -1260,23 +1363,39 @@ static float last_mx = -1, last_my = -1;
 static void menu_input(MenuInput *in) {
 	input_scan();
 	memset(in, 0, sizeof *in);
-	in->pointer = ir_ok || stick_cursor;
+	static int stick_used;                     // the C-stick's cursor only counts once it's moved, until the D-pad is used
+	static int ir_seen;
+	if (ir_ok) ir_seen = 1;
+	if (cstick_x || cstick_y) {
+		stick_used = 1;
+		cursor_x += cstick_x * 6;
+		cursor_y -= cstick_y * 6;
+		if (cursor_x < 0) cursor_x = 0;
+		if (cursor_y < 0) cursor_y = 0;
+		if (cursor_x > scr_w - 1) cursor_x = scr_w - 1;
+		if (cursor_y > scr_h - 1) cursor_y = scr_h - 1;
+	} else if (keys_down & (K_UP | K_DOWN)) stick_used = 0;
+	in->pointer = ir_ok || (stick_cursor && stick_used);
+	in->autofocus = !in->pointer && (ui_gc_labels || !ir_seen);   // (not when a Wii Remote points off the screen for a moment)
 	in->mx = cursor_x * 800.0f / scr_w;
 	in->my = cursor_y * 600.0f / scr_h;
+	if (!in->pointer && last_mx < 0) { last_mx = in->mx; last_my = in->my; }
 	if (in->pointer && (fabsf(in->mx - last_mx) > 2 || fabsf(in->my - last_my) > 2)) {
 		if (last_mx >= 0) in->moved = 1;
 		last_mx = in->mx; last_my = in->my;
 	}
 	in->left = (keys_held & K_A) != 0;
 	in->a = (keys_down & K_A) != 0;
-	in->b = (keys_down & (K_B | K_HOME)) != 0;
+	// in the menus Start (GameCube) goes forward, like A; B and HOME go back; -/+ (L/R) turn list pages
+	in->b = (keys_down & K_B) || ((keys_down & K_HOME) && !(keys_down & K_START));
 	in->up = (keys_down & K_UP) != 0;
 	in->down = (keys_down & K_DOWN) != 0;
 	in->l = (keys_down & K_LEFT) != 0;
 	in->r = (keys_down & K_RIGHT) != 0;
 	in->lheld = (keys_held & K_LEFT) != 0;
 	in->rheld = (keys_held & K_RIGHT) != 0;
-	in->plus = (keys_down & K_PLUS) != 0;
+	in->plus = (keys_down & (K_PLUS | K_START)) != 0;           // (the keyboard's Accept)
+	in->start = (keys_down & K_START) != 0;
 }
 
 // A screen with one line of text (menu 10: "Loading world data: 45%" and so on)
@@ -1298,7 +1417,7 @@ static void status_frame(const char *text) {
 	MenuPage pg;
 	status_page(&pg, text);
 	use_gx = 1;
-	menu_frame(&pg, &mst, &in, fb, NULL, 0, 0);
+	menu_frame(&pg, &mst, &in, gpu_fb, NULL, 0, 0);
 	use_gx = 0;
 	video_present();
 }
@@ -1320,7 +1439,7 @@ static int pc_list_menu(const char *title, const char *const *items, int count, 
 		menu_input(&in);
 		sound_music(menu_music);
 		menu_sky_update();
-		if (in.b) { sound_play(SND_MENU_CLOSE, -1, -1, 1); return -1; }
+		if (in.b || (keys_down & K_START)) { sound_play(SND_MENU_CLOSE, -1, -1, 1); return -1; }   // (Start closes the pause menu it opened)
 		int sel = st.selected;
 		int first_item = (message && message[0]) ? 2 : 1;
 		if (sel >= first_item && sel < first_item + count) { sound_play(SND_MENU_OPEN, -1, -1, 1); return sel - first_item; }
@@ -1353,7 +1472,7 @@ static int pc_list_menu(const char *title, const char *const *items, int count, 
 			if (w * 0.78f * pg.sc[i] > 740) pg.sc[i] = 740 / (w * 0.78f);
 		}
 		use_gx = 1;
-		menu_frame(&pg, &st, &in, fb, NULL, 0, 0);
+		menu_frame(&pg, &st, &in, gpu_fb, NULL, 0, 0);
 		use_gx = 0;
 		video_present();
 	}
@@ -1389,7 +1508,7 @@ static int text_entry(const char *title, char *text, int cap) {
 		if (w * 0.78f > 740) pg.sc[1] = 740 / (w * 0.78f);
 		pg.keyboard = 1;
 		use_gx = 1;
-		int r = menu_frame(&pg, &st, &in, fb, text, cap, 1);
+		int r = menu_frame(&pg, &st, &in, gpu_fb, text, cap, 1);
 		use_gx = 0;
 		video_present();
 		if (r == 1) { sound_play(SND_MENU_OPEN, -1, -1, 1); return 1; }
@@ -1450,20 +1569,27 @@ static void list_entries(MenuPage *pg, int total, int first_y_item, int is_world
 	}
 	(void)first_y_item;
 }
+// under a long list: which part of it shows, and the buttons that turn the pages
 static void list_more(MenuPage *pg, int total, int item) {
 	if (total <= 5) return;
-	snprintf(pg->buf[item], sizeof pg->buf[item], "- / +  more  (%d-%d of %d)", list_off + 1,
+	snprintf(pg->buf[item], sizeof pg->buf[item], "%s: more   (%d-%d of %d)", ui_gc_labels ? "L / R" : "- / +", list_off + 1,
 	         list_off + 5 < total ? list_off + 5 : total, total);
 	pg->text[item] = pg->buf[item];
 	pg->label[item] = 1;
 	pg->sc[item] = 0.45f;
+	pg->dy[item] = 566 - pg->top - pg->step * item;    // at the bottom, between the version and the copyright
 	if (pg->count < item + 1) pg->count = item + 1;
 }
-static void list_scroll(int total) {
+static void list_scroll(int total, MenuInput *in) {
+	int old = list_off;
 	if (keys_down & K_MINUS) list_off -= 5;
 	if (keys_down & K_PLUS) list_off += 5;
+	// going down past the last name shown (or up past the first) moves the list by one
+	if (in->down && mst.pad == 4 && list_off + 5 < total) { list_off++; in->down = 0; }
+	else if (in->up && mst.pad == 0 && list_off > 0) { list_off--; in->up = 0; }
 	if (list_off > total - 5) list_off = total - 5;
 	if (list_off < 0) list_off = 0;
+	if (list_off != old) sound_play(SND_MENU_TICK, -1, -1, 1);
 }
 // the character beside the name being pointed at (menus 1 and 4)
 static void list_player(MenuPage *pg) {
@@ -1564,8 +1690,8 @@ static void pc_menu_frame(void) {
 		if (sel == 0) { load_players(); list_off = 0; set_mode(1, SND_MENU_OPEN); }
 		break;
 	case 1:                                       // pick a character
-		pg.top = 190; pg.step = 50;
-		list_scroll(nchars);
+		pg.top = 180; pg.step = 47;
+		list_scroll(nchars, &in);
 		list_entries(&pg, nchars, 0, 0);
 		pg.text[5] = "Create Character";
 		pg.text[6] = "Delete";
@@ -1574,7 +1700,6 @@ static void pc_menu_frame(void) {
 		pg.back_item = 7;
 		pg.count = 8;
 		list_more(&pg, nchars, 8);
-		pg.dy[8] = -12;
 		list_player(&pg);
 		if (sel == 7) set_mode(0, SND_MENU_CLOSE);
 		else if (sel == 5) { player_init(&newp); newp.name[0] = 0; set_mode(2, SND_MENU_OPEN); }
@@ -1697,13 +1822,12 @@ static void pc_menu_frame(void) {
 		break;
 	case 4:                                       // delete which character
 		pg.top = 220; pg.step = 60;
-		list_scroll(nchars);
+		list_scroll(nchars, &in);
 		list_entries(&pg, nchars, 0, 0);
 		pg.text[5] = "Back";
 		pg.back_item = 5;
 		pg.count = 6;
 		list_more(&pg, nchars, 6);
-		pg.dy[6] = -40;
 		list_player(&pg);
 		if (sel == 5) set_mode(1, SND_MENU_CLOSE);
 		else if (sel >= 0 && sel < 5 && list_off + sel < nchars) { cur_player = list_off + sel; set_mode(5, SND_MENU_OPEN); }
@@ -1713,6 +1837,7 @@ static void pc_menu_frame(void) {
 		pg.text[0] = pg.buf[0]; pg.label[0] = 1;
 		pg.text[1] = "Yes"; pg.text[2] = "No";
 		pg.count = 3;
+		pg.first = 2;
 		pg.back_item = 2;
 		if (sel == 1) {                           // Main.ErasePlayer: the file and its backup
 			char bak[270];
@@ -1724,8 +1849,8 @@ static void pc_menu_frame(void) {
 		} else if (sel == 2) set_mode(1, SND_MENU_CLOSE);
 		break;
 	case 6:                                       // pick a world
-		pg.top = 190; pg.step = 50;
-		list_scroll(worlds.count);
+		pg.top = 180; pg.step = 47;
+		list_scroll(worlds.count, &in);
 		list_entries(&pg, worlds.count, 0, 1);
 		pg.text[5] = "Create World";
 		pg.text[6] = "Delete";
@@ -1734,7 +1859,6 @@ static void pc_menu_frame(void) {
 		pg.back_item = 7;
 		pg.count = 8;
 		list_more(&pg, worlds.count, 8);
-		pg.dy[8] = -12;
 		if (sel == 7) { list_off = 0; set_mode(1, SND_MENU_CLOSE); }
 		else if (sel == 5) {
 			snprintf(new_world_name, sizeof new_world_name, "World %d", worlds.count + 1);
@@ -1777,13 +1901,12 @@ static void pc_menu_frame(void) {
 		break;
 	case 8:                                       // delete which world
 		pg.top = 220; pg.step = 60;
-		list_scroll(worlds.count);
+		list_scroll(worlds.count, &in);
 		list_entries(&pg, worlds.count, 0, 1);
 		pg.text[5] = "Back";
 		pg.back_item = 5;
 		pg.count = 6;
 		list_more(&pg, worlds.count, 6);
-		pg.dy[6] = -40;
 		if (sel == 5) set_mode(6, SND_MENU_CLOSE);
 		else if (sel >= 0 && sel < 5 && list_off + sel < worlds.count) { new_size = list_off + sel; set_mode(9, SND_MENU_OPEN); }
 		break;
@@ -1792,6 +1915,7 @@ static void pc_menu_frame(void) {
 		pg.text[0] = pg.buf[0]; pg.label[0] = 1;
 		pg.text[1] = "Yes"; pg.text[2] = "No";
 		pg.count = 3;
+		pg.first = 2;
 		pg.back_item = 2;
 		if (sel == 1) {                           // Main.EraseWorld
 			char bak[270];
@@ -1803,20 +1927,57 @@ static void pc_menu_frame(void) {
 		} else if (sel == 2) set_mode(6, SND_MENU_CLOSE);
 		break;
 	case 11:                                      // settings
-		pg.top = 220; pg.step = 60;
+		pg.top = 190; pg.step = 50;
 		pg.text[0] = "Cursor Color";
 		pg.text[1] = "Volume";
 		pg.text[2] = auto_save ? "Autosave On" : "Autosave Off";
 		pg.text[3] = show_item_text ? "Pickup Text On" : "Pickup Text Off";
-		pg.text[4] = "Back";
-		pg.dy[4] = 10;
-		pg.back_item = 4;
-		pg.count = 5;
-		if (sel == 4) { save_settings(); set_mode(0, SND_MENU_CLOSE); }
+		pg.text[4] = "Picture";
+		pg.text[5] = dev_options ? "Dev Options On" : "Dev Options Off";
+		pg.text[6] = "Back";
+		pg.dy[6] = 10;
+		pg.back_item = 6;
+		pg.count = 7;
+		if (sel == 4) set_mode(27, SND_MENU_OPEN);
+		else if (sel == 5) { sound_play(SND_MENU_TICK, -1, -1, 1); dev_options = !dev_options; }
+		else if (sel == 6) { save_settings(); set_mode(0, SND_MENU_CLOSE); }
 		else if (sel == 3) { sound_play(SND_MENU_TICK, -1, -1, 1); show_item_text = !show_item_text; }
 		else if (sel == 2) { sound_play(SND_MENU_TICK, -1, -1, 1); auto_save = !auto_save; }
 		else if (sel == 1) set_mode(26, SND_MENU_CLOSE);
 		else if (sel == 0) { mst.sel.r = menu_mouse_color.r; mst.sel.g = menu_mouse_color.g; mst.sel.b = menu_mouse_color.b; set_mode(25, SND_MENU_OPEN); }
+		break;
+	case 27: {                                    // the picture: 240p for CRTs, filters for flat screens
+		static const char *filters[FILTER_COUNT] = { "Filter: Off", "Filter: Scanlines", "Filter: CRT" };
+		pg.top = 220; pg.step = 60;
+		pg.text[0] = crt240 ? "TV: 240p (for CRTs)" : "TV: Normal";
+		pg.text[1] = crt240 ? "Filter: not in 240p" : filters[gx_filter];
+		pg.off[1] = (unsigned char)crt240;
+		pg.text[2] = mst.focus == 0 ? "240p is the picture old consoles made: sharp pixels and real scanlines on a CRT"
+		           : mst.focus == 1 ? "Makes a flat screen look like an old TV" : " ";
+		pg.label[2] = 1; pg.sc[2] = 0.45f;
+		pg.text[3] = "Back";
+		pg.dy[3] = 10;
+		pg.back_item = 3;
+		pg.count = 4;
+		if (sel == 0) {
+			set_mode(28, SND_MENU_OPEN);
+			video_set_240p(!crt240);
+			keep_time = crt240 ? 60 * 12 : 0;
+			if (!crt240) mmode = 27;
+		} else if (sel == 1) { sound_play(SND_MENU_TICK, -1, -1, 1); gx_filter = (gx_filter + 1) % FILTER_COUNT; }
+		else if (sel == 3) set_mode(11, SND_MENU_CLOSE);
+		break;
+	}
+	case 28:                                      // can you see it? (goes back by itself if not)
+		pg.top = 240; pg.step = 60;
+		snprintf(pg.buf[0], sizeof pg.buf[0], "Keep 240p?  (back to normal in %d)", keep_time / 60 + 1);
+		pg.text[0] = pg.buf[0]; pg.label[0] = 1; pg.sc[0] = 0.8f;
+		pg.text[1] = "Yes"; pg.text[2] = "No";
+		pg.count = 3;
+		pg.back_item = 2;
+		pg.first = 1;
+		if (sel == 1) { save_settings(); set_mode(27, SND_MENU_OPEN); }
+		else if (sel == 2 || --keep_time <= 0) { video_set_240p(0); set_mode(27, SND_MENU_CLOSE); }
 		break;
 	case 25:                                      // cursor color
 		pg.slider = 1; pg.sliderY = 370;
@@ -1863,7 +2024,7 @@ static void pc_menu_frame(void) {
 		kname = NULL;
 	}
 	use_gx = 1;
-	int r = menu_frame(&pg, &mst, &in, fb, kname, kcap, kaccept);
+	int r = menu_frame(&pg, &mst, &in, gpu_fb, kname, kcap, kaccept);
 	use_gx = 0;
 	if (kname) kb_result = r;
 	video_present();
@@ -1883,6 +2044,9 @@ static void pc_menus(void) {
 static int game_main(int argc, char **argv);
 static struct { int argc; char **argv; int ret; } game_args;
 static void *game_entry(void *arg) {
+	// GX pauses the thread that draws when its command queue is full. That's this one, not the one
+	// that called GX_Init; without this, big scenes write over commands the GPU hasn't read (a crash).
+	GX_SetCurrentGXThread();
 	(void)arg;
 	game_args.ret = game_main(game_args.argc, game_args.argv);
 	return NULL;

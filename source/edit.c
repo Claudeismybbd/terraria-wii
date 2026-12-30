@@ -5,6 +5,8 @@
 #include "frame_rt.h"
 #include <stdio.h>
 #include "combat.h"
+#include "npc.h"
+#include "sound.h"
 
 // Block types broken with a hammer (furniture and the like), from ItemCheck
 int edit_tile_hammer(int t) {
@@ -101,8 +103,27 @@ int edit_use(World *w, Player *p, EditState *st, int tx, int ty, int use) {
 		if (it->consumable) use_one(p);
 		return 0;
 	}
+	if (it->type == 361) {                         // the Goblin Battle Standard
+		if (npc_invaded() || p->statLifeMax < 200) return 0;   // (kept if nobody would come)
+		st->itemTime = it->useTime;
+		sound_play(SND_ROAR, (int)p->px, (int)p->py, 0);
+		npc_goblins();
+		if (it->consumable) use_one(p);
+		return 0;
+	}
 	if (!edit_in_reach(p, tx, ty, it->tileBoost)) return 0;
 	int changed = 0;
+
+	// ---- buckets ----
+	if (it->type >= 205 && it->type <= 207) {
+		int now = npc_bucket(it->type, tx, ty);
+		if (!now) return 0;
+		sound_play(SND_SPLASH, (int)p->px, (int)p->py, 1);
+		st->itemTime = it->useTime;
+		slot->id = (int16_t)now;
+		slot->stack = 1;
+		return 1;
+	}
 
 	// ---- tools: pickaxe, axe, hammer ----
 	if (it->pick > 0 || it->axe > 0 || it->hammer > 0) {
@@ -118,7 +139,13 @@ int edit_use(World *w, Player *p, EditState *st, int tx, int ty, int use) {
 			} else if (edit_tile_hammer(type)) {
 				st->hitTile += type == 48 ? it->hammer / 2 : it->hammer;
 				if (ty > w->rockLayer && type == 77 && it->hammer < 60) st->hitTile = 0;
-				if (it->hammer > 0) {
+				if (it->hammer > 0 && type == 26) {              // a Demon Altar can't be broken: it hurts you
+					player_hurt(p, p->statLife / 2, -p->direction);
+					tf_KillTile(tx, ty, 1, 0, 0);
+					st->hitTile = 0;
+					st->itemTime = it->useTime;
+					acted = 1;
+				} else if (it->hammer > 0) {
 					if (st->hitTile >= 100) { st->hitTile = 0; tf_KillTile(tx, ty, 0, 0, 0); }
 					else tf_KillTile(tx, ty, 1, 0, 0);
 					st->itemTime = it->useTime;
@@ -188,6 +215,17 @@ int edit_use(World *w, Player *p, EditState *st, int tx, int ty, int use) {
 				if (bt >= 0 && tileSolid[bt] && !tileNoAttach[bt]) ok = 1;
 				else if ((lt >= 0 && tileSolid[lt] && !tileNoAttach[lt]) || (lt == 5 && lut == 5 && lut == 5)) ok = 1;
 				else if ((rt >= 0 && tileSolid[rt] && !tileNoAttach[rt]) || (rt == 5 && rut == 5 && rdt == 5)) ok = 1;
+			} else if (seeds) {
+				ok = v->active && v->type == (ct == 2 || ct == 23 ? 0 : 59);   // dirt, or mud
+			} else if (ct == 78 || ct == 98 || ct == 100) {     // pots and candelabras: on something
+				VTile *b = vt_get(tx, ty + 1);
+				ok = b->active && (tileSolid[b->type] || tileTable[b->type]);
+			} else if (ct == 13 || ct == 29 || ct == 33 || ct == 49 || ct == 50 || ct == 103) {
+				VTile *b = vt_get(tx, ty + 1);                   // bottles, candles, books...: on a table
+				ok = b->active && tileTable[b->type];
+			} else if (ct == 51) {                               // cobwebs hang on anything
+				int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
+				for (int k = 0; k < 4 && !ok; k++) { VTile *n = vt_get(tx + dx[k], ty + dy[k]); ok = n->active || n->wall > 0; }
 			} else {
 				int dx[4] = { 1, -1, 0, 0 }, dy[4] = { 0, 0, 1, -1 };
 				for (int k = 0; k < 4 && !ok; k++) {
@@ -264,11 +302,12 @@ int edit_door(World *w, int open, int x, int y, int direction) {
 	return r && changed;
 }
 
+int edit_no_drop;
 int edit_kill_tile(World *w, int x, int y) {
 	if (x < 2 || y < 2 || x >= w->width - 2 || y >= w->height - 2) return 0;
 	static FrameWindow fw;
 	frame_edit_begin(&fw, w, x - 8, y - 8, 17, 17);
-	tf_KillTile(x, y, 0, 0, 0);
+	tf_KillTile(x, y, 0, 0, edit_no_drop);
 	int changed = frame_edit_end(&fw, w);
 	return changed > 0;
 }

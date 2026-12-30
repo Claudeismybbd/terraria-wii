@@ -947,6 +947,12 @@ class Translator:
             E(f"*(unsigned int *)({this[1]}) = rgba({', '.join(vals[:4])});")
         elif key == ("Lighting", "GetColor"):
             result(f"rt_light_color({ax[0]}, {ax[1]})")
+        elif key == ("Main", "StartInvasion"):
+            E("rt_start_invasion();")
+        elif key == ("Sign", "ReadSign"):
+            result(f"rt_read_sign({ax[0]}, {ax[1]})")
+        elif key == ("Sign", "TextSign"):
+            E(f"rt_text_sign({ax[0]}, {ax[1]});")
         elif key == ("Player", "Hurt") and this:
             result(f"rt_player_hurt({this[1]}, {', '.join(ax)})")
         else:

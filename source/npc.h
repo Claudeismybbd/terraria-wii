@@ -38,6 +38,10 @@ int  npc_town_at(const Player *p, float wx, float wy);   // town NPC under the p
 int  npc_in_talk_range(const Player *p, int i);
 const char *npc_chat(int i);              // start talking: NPC.GetChat
 const char *npc_help(void);               // the Guide's Help button (Main.HelpText)
+int  npc_invaded(void);
+void npc_goblins(void);                   // the Goblin Battle Standard (Main.StartInvasion)
+// Buckets (205 empty, 206 water, 207 lava) used on tile (x, y): returns the bucket it becomes, or 0
+int  npc_bucket(int bucket, int x, int y);
 void npc_curse(void);                     // the Old Man's Curse (NPC.SpawnSkeletron)
 // Chest.SetupShop: 1 Merchant, 2 Arms Dealer, 3 Dryad, 4 Demolitionist, 5 Clothier
 int  npc_shop(int type, Slot out[CHEST_ITEMS]);

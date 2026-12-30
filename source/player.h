@@ -46,6 +46,7 @@ typedef struct {
 	int  noKnockback, jumpBoost, noFallDmg, accFlipper, swimTime, fireWalk, lavaImmune, gills, slowFall;
 	int  findTreasure, invis, nightVision, enemySpawns, thorns, waterWalk, archery, detectCreature;
 	int  gravControl, gravUp;
+	int  goneForGood;                 // a hardcore character that died: its file is deleted
 	int  stickyBreak;                 // frames spent struggling in a cobweb         // Gravitation potion; gravUp = falling upwards (gravDir -1)
 	int  manaRegenBuff, spaceGun, ammoCost80, killGuide, accWatch, accDepthMeter, accRunFast;
 	int  poisoned, onFire, blind, noItems, lightOrb;

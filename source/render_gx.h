@@ -68,6 +68,14 @@ void gx_draw_npc_bars(long cam_x, long cam_y, int tile_px, float mouse_x, float 
 void gx_liquid_changed(void);
 extern int view_x0, view_y0, view_x1, view_y1;
 
+// ---- 240p and picture filters ----
+// 240p: everything is still drawn at full height, then each pair of lines becomes one. The art's
+// pixels are 2 x 2, so every one of them lands on exactly one line of a CRT.
+enum { FILTER_OFF, FILTER_SCANLINES, FILTER_CRT, FILTER_COUNT };
+extern int gx_filter;                      // for flat screens; not used in 240p
+void gx_set_output(GXRModeObj *out, int half);   // the mode the TV is in; half = 240p
+u32 *gx_capture_buffer(void);              // a full-size frame in normal memory (the map is drawn there in 240p)
+int  gx_took_frame(void);                  // 1 once after a frame the GPU made
 #endif
 
 // ---- the PC title screens (menu.pak) ----

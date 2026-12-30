@@ -5,6 +5,7 @@
 #include "light.h"
 #include "drops.h"
 #include "combat.h"
+#include "npc.h"
 #include "frame_rt.h"
 
 Drop drops[MAX_DROPS];
@@ -84,6 +85,15 @@ static void update_one(const World *w, Drop *d) {
 		// lava burns items, except a few and anything rare
 		int t = item_def(d->item.id)->type;
 		if (d->lavaWet && t != 312 && t != 318 && t != 173 && t != 174 && t != 175 && !item_def(d->item.id)->rare) {
+			if (t == 267)                                  // a Guide Voodoo Doll in lava: the Guide dies
+				for (int i = 0; i < NPC_COUNT; i++)
+					if (g_npc[i].active && g_npc[i].type == 22) NPC_StrikeNPC(&g_npc[i], 9999, 10, -g_npc[i].direction, 0);
+			d->active = 0;
+			return;
+		}
+		if (t == 75 && npc_world && npc_world->dayTime) {  // fallen stars fade away at dawn
+			for (int k = 0; k < 10; k++)
+				Dust_NewDust(v2(d->x, d->y), d->width, d->height, 15, d->vx, d->vy, 150, 0, 1.2);
 			d->active = 0;
 			return;
 		}

@@ -96,6 +96,9 @@ void rt_player_add_buff(struct GPlayer *pl, int type, int time);
 int  rt_npc_door(int open, int x, int y, int direction);
 int  rt_npc_kill_tile(int x, int y, int fail);   // fail = only hit it, like a hook landing
 void rt_new_text(const char *text);
+void rt_start_invasion(void);                         // Main.StartInvasion
+int  rt_read_sign(int x, int y);                      // Sign.ReadSign / TextSign (tombstones)
+void rt_text_sign(int i, const char *text);
 void rt_combat_text(Rect r, int color, const char *text, int crit);
 void rt_add_light(int x, int y, double light);
 void rt_sound(int type, int x, int y, int style);   // Main.PlaySound

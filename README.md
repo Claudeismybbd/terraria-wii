@@ -74,6 +74,12 @@ Phone worlds: run `python3 tools/mobile/mobile2wld.py in.world out.wld`. The pho
 - **GameCube controller:** works too, with B, A, R/L, Y, Z, X and Start. The C-stick moves the pointer.
 - **Talking to an NPC:** A picks their option (Shop, Help, Heal...). B closes.
 
+### Settings worth knowing
+
+- **Picture → TV: 240p** is for CRT TVs: a real 240-line signal, where each pixel of the art is one scanline. If your TV can't show it, wait 12 seconds and the normal picture comes back. If you kept it by mistake, hold B while the game starts.
+- **Picture → Filter** gives flat screens scanlines, or a CRT look with a curved screen.
+- **Dev Options** adds a free camera, skipping to day or night, boss tests and coordinates to the pause menu.
+
 ## How it works (for the curious)
 
 - `tools/il2c.py`, `il2c_gen.py` and `il2c_npc.py` read the game's .NET code (IL) straight from `Terraria.exe` and write equivalent C. This means block shapes, the world generator and NPC behaviour match the PC game exactly. For example, the same seed gives the same world.
@@ -84,6 +90,6 @@ Phone worlds: run `python3 tools/mobile/mobile2wld.py in.world out.wld`. The pho
 ## Credits
 
 - Terraria is made by Re-Logic. Terraria Wii is a fan project, not affiliated with or endorsed by Re-Logic.
-- TerrariaOGC (the Xbox 360 decompilation) is used for the optional console look.
+- The optional console look comes from [TerrariaOGC](https://github.com/PPrism/TerrariaOGC) by PPrism, a decompilation of the Xbox 360 / PS3 version. None of its files are included here; setup reads your own copy.
 - Built with devkitPro, libogc and libfat.
 - The XNB reader is the [xnb](https://www.npmjs.com/package/xnb) npm package.

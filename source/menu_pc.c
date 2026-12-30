@@ -467,6 +467,10 @@ static void pad_nav(MenuPage *pg, MenuState *st, const MenuInput *in) {
 		else cur = (cur + (in->down ? 1 : n - 1)) % n;
 		sound_play(SND_MENU_TICK, -1, -1, 1);
 	} else if (cur < 0 && (st->pad >= 0 || st->pad_slider >= 0)) cur = 0;   // the item went away
+	else if (cur < 0 && in->autofocus) {
+		cur = 0;
+		for (int i = 0; i < n; i++) if (pg->first && ent[i] == pg->first) cur = i;
+	}
 	if (cur < 0) return;
 	st->pad = ent[cur] < 100 ? ent[cur] : -1;
 	st->pad_slider = ent[cur] >= 100 ? ent[cur] - 100 : -1;
@@ -508,7 +512,7 @@ static void draw_items(MenuPage *pg, MenuState *st, const MenuInput *in) {
 				st->focus = i;
 				if (pg->label[i] || pg->off[i]) { st->focus = -1; continue; }
 				if (prev_focus != st->focus) sound_play(SND_MENU_TICK, -1, -1, 1);
-				if (in->a) st->selected = i;
+				if (in->a || in->start) st->selected = i;
 				if (i == pg->lr_item && in->r) st->selected = i;
 				if (i == pg->lr_item && in->l) st->selected2 = i;
 			}
@@ -516,7 +520,7 @@ static void draw_items(MenuPage *pg, MenuState *st, const MenuInput *in) {
 	}
 	if (st->pad >= 0 && st->pad < pg->count) {
 		st->focus = st->pad;
-		if (in->a) st->selected = st->pad;
+		if (in->a || in->start) st->selected = st->pad;   // Start / + pick it too
 		if (st->pad == pg->lr_item && in->r) st->selected = st->pad;
 		if (st->pad == pg->lr_item && in->l) st->selected2 = st->pad;
 	}
@@ -620,7 +624,7 @@ int menu_frame(MenuPage *pg, MenuState *st, const MenuInput *in, void *fb, char 
 	if (pg->slider) draw_sliders(pg, st, in);
 	if (pg->keyboard) {
 		MenuInput none = *in;                        // the keyboard has the buttons
-		none.a = none.b = none.up = none.down = none.l = none.r = none.plus = 0;
+		none.a = none.b = none.up = none.down = none.l = none.r = none.plus = none.start = 0;
 		draw_items(pg, st, &none);
 		ret = keyboard(st, in, name, namecap, can_accept);
 	} else draw_items(pg, st, in);

@@ -10,7 +10,8 @@
 
 typedef struct {
 	int  open;               // inventory screen showing
-	int  chest;              // open chest (index in world->chests), or -1
+	int  chest;              // open chest (index in world->chests), CHEST_PIGGY / CHEST_SAFE, or -1
+	int  chestX, chestY;     // where it stands (Player.chestX / Y)
 	Slot held;               // item on the cursor (Main.mouseItem)
 	CraftState craft;
 	int  craftScroll;
@@ -49,6 +50,10 @@ void ui_init(InvUI *ui, int scr_w, int scr_h);
 void ui_open(InvUI *ui, const World *w, const Player *p);
 // Close (puts the held item back into the inventory, or throws it if there's no room).
 void ui_close(InvUI *ui, Player *p);
+// The piggy bank and the safe hold the character's own things (Player.bank, bank2)
+#define CHEST_PIGGY 100000
+#define CHEST_SAFE  100001
+void ui_open_bank(InvUI *ui, const World *w, const Player *p, int which, int x, int y);
 void ui_open_chest(InvUI *ui, const World *w, const Player *p, int chest);
 // Every frame while open: refresh the recipe list, close a chest the player walked away from.
 void ui_update(InvUI *ui, const World *w, const Player *p);

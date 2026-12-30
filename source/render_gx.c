@@ -27,6 +27,10 @@
 
 static GXRModeObj *mode;
 static int efb_w, efb_h;
+static GXRModeObj *out_mode;
+static int out_half;                       // 240p
+int gx_filter;
+static void output_setup(void);
 
 typedef struct {
 	int loaded;
@@ -48,6 +52,25 @@ static char pak_path[256];            // where the pictures came from (to read t
 static int tex_count;
 static u16 white_pixels[16] ATTRIBUTE_ALIGN(32);
 
+// The GPU reads its commands from a queue (FIFO_SIZE). If the CPU got a whole queue ahead it would
+// write over commands that aren't read yet, and the GPU would crash on the garbage. So a marker goes
+// in every 16 KB, and drawing waits while the last marker the GPU reached is too far behind.
+#define MARK_EVERY (16 * 1024)
+#define MARKS_AHEAD ((FIFO_SIZE - 96 * 1024) / MARK_EVERY)
+static u32 queued;
+static u16 mark;
+static void begin_quads(int vertices) {
+	queued += vertices * 20 + 200;               // 20 bytes a vertex, plus texture and state changes
+	while (queued >= MARK_EVERY) {
+		queued -= MARK_EVERY;
+		mark++;
+		if (queued < MARK_EVERY) GX_SetDrawSync(mark);
+	}
+	while ((u16)(mark - GX_GetDrawSync()) > MARKS_AHEAD && (u16)(mark - GX_GetDrawSync()) < 0x8000) LWP_YieldThread();
+	GX_Begin(GX_QUADS, GX_VTXFMT0, vertices);
+}
+
+
 void gx_init(GXRModeObj *rmode, void *first_fb) {
 	mode = rmode;
 	// The command buffer must be used through uncached memory (K1); with the
@@ -55,6 +78,7 @@ void gx_init(GXRModeObj *rmode, void *first_fb) {
 	void *fifo = MEM_K0_TO_K1(memalign(32, FIFO_SIZE));
 	memset(fifo, 0, FIFO_SIZE);
 	GX_Init(fifo, FIFO_SIZE);
+	GX_SetDrawSync(0);
 
 	GXColor clear = { 0, 0, 0, 255 };
 	GX_SetCopyClear(clear, 0x00FFFFFF);
@@ -73,6 +97,7 @@ void gx_init(GXRModeObj *rmode, void *first_fb) {
 	GX_SetCullMode(GX_CULL_NONE);
 	GX_CopyDisp(first_fb, GX_TRUE);
 	GX_SetDispCopyGamma(GX_GM_1_0);
+	out_mode = rmode;
 
 	// one vertex format for everything: 2D position, color, texture coordinate
 	GX_ClearVtxDesc();
@@ -112,6 +137,7 @@ void gx_init(GXRModeObj *rmode, void *first_fb) {
 	GX_InitTexObj(&white_tex.obj, white_pixels, 4, 4, GX_TF_RGB5A3, GX_CLAMP, GX_CLAMP, GX_FALSE);
 	white_tex.loaded = 1;
 	white_tex.w = white_tex.h = white_tex.pw = white_tex.ph = 4;
+	gx_set_output(rmode, 0);
 }
 
 static u32 rd32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
@@ -451,9 +477,9 @@ static void draw_list(const SpriteList *l, f32 ox, f32 oy, f32 scale) {
 		const Tex *t = sprite_tex(first);
 		int key = first->kind * 256 + first->id;
 		int j = i + 1;
-		while (j < l->count && l->s[j].kind * 256 + l->s[j].id == key && j - i < 16000) j++;
+		while (j < l->count && l->s[j].kind * 256 + l->s[j].id == key && j - i < 400) j++;
 		bind(t ? t : &white_tex);
-		GX_Begin(GX_QUADS, GX_VTXFMT0, 4 * (j - i));
+		begin_quads(4 * (j - i));
 		for (int k = i; k < j; k++) {
 			const Sprite *sp = &l->s[k];
 			f32 x = ox + sp->dx * scale, y = oy + sp->dy * scale;
@@ -527,7 +553,7 @@ void gx_draw_world(World *w, long cam_x, long cam_y, int tile_px, void *fb) {
 		else ground_tiles += sx1 - sx0;
 	}
 	if (sky_rows) {
-		GX_Begin(GX_QUADS, GX_VTXFMT0, 4 * sky_rows);
+		begin_quads(4 * sky_rows);
 		for (int y = sy0; y < sy1; y++) {
 			if (y >= (int)w->worldSurface) continue;
 			u32 c = y < 0 ? 0x000000 : background_color(w, y);
@@ -537,14 +563,14 @@ void gx_draw_world(World *w, long cam_x, long cam_y, int tile_px, void *fb) {
 		GX_End();
 	}
 	if (ground_tiles) {
-		GX_Begin(GX_QUADS, GX_VTXFMT0, 4 * ground_tiles);
 		for (int y = sy0; y < sy1; y++) {
 			if (y < (int)w->worldSurface) continue;
 			u32 c = y >= w->height ? 0 : background_color(w, y);
+			begin_quads(4 * (sx1 - sx0));
 			for (int x = sx0; x < sx1; x++)
 				quad(ox + x * ts, oy + y * ts, ts, ts, lit_color(rgb_a(c, 255), light_at(&lmap, x, y)), 0, 0, 1, 1);
+			GX_End();
 		}
-		GX_End();
 	}
 
 	if (scene_dirty) {
@@ -582,7 +608,7 @@ static void player_layer(const Tex *t, int frameY, f32 x, f32 y, f32 scale, int 
 	f32 s0 = sx / t->pw, s1 = (sx + 40) / t->pw, t0 = sy / t->ph, t1 = (sy + 56) / t->ph;
 	if (flip) { f32 tmp = s0; s0 = s1; s1 = tmp; }
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, 40 * scale, 56 * scale, color, s0, t0, s1, t1);
 	GX_End();
 }
@@ -624,7 +650,7 @@ static void draw_rotated(const Tex *t, f32 px, f32 py, f32 ox, f32 oy, f32 rot, 
 	if (flip) { us[0] = us[3] = s1; us[1] = us[2] = 0; }
 	u8 r = rgba >> 24, g = rgba >> 16, b = rgba >> 8, a = rgba;
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	for (int k = 0; k < 4; k++) {
 		f32 dx = (xs[k] - ox) * scale, dy = (ys[k] - oy) * scale;
 		GX_Position2f32(px + dx * c - dy * sn, py + dx * sn + dy * c);
@@ -648,14 +674,14 @@ void gx_draw_drops(long cam_x, long cam_y, int tile_px) {
 		if (x > efb_w || y > efb_h || x + t->w * scale < 0 || y + t->h * scale < 0) continue;
 		float l = light_at(&lmap, (int)((d->x + d->width * 0.5f) / 16), (int)((d->y + d->height * 0.5f) / 16));
 		bind(t);
-		GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+		begin_quads(4);
 		quad(x, y, t->w * scale, t->h * scale, item_color(d->item.id, lit_color(0xFFFFFFFF, l)),
 		     0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 		GX_End();
 		u32 tc;
 		if (item_tint(d->item.id, lit_color(0xFFFFFFFF, l), &tc)) {
 			tint_blend(1);
-			GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+			begin_quads(4);
 			quad(x, y, t->w * scale, t->h * scale, tc, 0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 			GX_End();
 			tint_blend(0);
@@ -837,14 +863,14 @@ static void font_init(void) {
 
 void gx_overlay_rect(int x, int y, int w, int h, u32 rgb) {
 	bind(&white_tex);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, w, h, rgb_a(rgb, 255), 0, 0, 1, 1);
 	GX_End();
 }
 
 void gx_overlay_rect_rgba(int x, int y, int w, int h, u32 rgba) {
 	bind(&white_tex);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, w, h, rgba, 0, 0, 1, 1);
 	GX_End();
 }
@@ -888,7 +914,7 @@ static void console_text(const Tex *t, const TVFont *f, float x0, float y0, cons
 		if (first) { x = g->ka > 0 ? g->ka : 0; first = 0; }
 		else x += f->spacing + g->ka;
 		if (ch != ' ') {
-			GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+			begin_quads(4);
 			quad(x0 + (x + g->cx) * sc, y0 + g->cy * sc, g->w * sc, g->h * sc, col,
 			     (f32)g->x / t->pw, (f32)g->y / t->ph, (f32)(g->x + g->w) / t->pw, (f32)(g->y + g->h) / t->ph);
 			GX_End();
@@ -932,7 +958,7 @@ void gx_overlay_text_color(int x, int y, const char *s, u32 rgba, int bright) {
 	bind(&font_tex);
 	u32 col = (((rgba >> 24) * bright / 255) << 24) | ((((rgba >> 16) & 255) * bright / 255) << 16) |
 	          ((((rgba >> 8) & 255) * bright / 255) << 8) | (rgba == 0xFFFFFFFF ? 255 : (u32)bright);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4 * n);
+	begin_quads(4 * n);
 	for (; *s; s++, x += 8) {
 		if (*s == ' ') continue;
 		int ch = (u8)*s;
@@ -942,9 +968,110 @@ void gx_overlay_text_color(int x, int y, const char *s, u32 rgba, int bright) {
 	GX_End();
 }
 
+// ---- 240p and picture filters (see render_gx.h) ----
+static u16 capture[640 * 528] ATTRIBUTE_ALIGN(32);     // the finished frame, as a texture
+static u16 mask_px[2][16] ATTRIBUTE_ALIGN(32);         // scanlines; scanlines with colored columns
+static GXTexObj cap_tex, mask_tex[2];
+static int took_frame;
+
+u32 *gx_capture_buffer(void) { return (u32 *)capture; }
+int gx_took_frame(void) { int t = took_frame; took_frame = 0; return t; }
+
+static u16 rgb565(int r, int g, int b) { return (u16)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)); }
+
+static void output_setup(void) {
+	GXRModeObj *m = out_mode;
+	int lines = out_half ? m->efbHeight : efb_h;
+	GX_SetDispCopySrc(0, 0, efb_w, lines);
+	GX_SetDispCopyYScale(out_half ? 1.0f : GX_GetYScaleFactor(m->efbHeight, m->xfbHeight));
+	GX_SetDispCopyDst(efb_w, m->xfbHeight);
+	GX_SetCopyFilter(m->aa, m->sample_pattern, GX_TRUE, m->vfilter);
+	GX_SetFieldMode(m->field_rendering, (m->viHeight == 2 * m->xfbHeight) ? GX_ENABLE : GX_DISABLE);
+}
+void gx_set_output(GXRModeObj *out, int half) {
+	GX_DrawDone();
+	out_mode = out;
+	out_half = half;
+	output_setup();
+	// the masks multiply the picture by up to 2: 128 leaves it as it is
+	int interlaced = (out->viTVMode & 3) == VI_INTERLACE;       // thicker lines there, or they would flicker
+	for (int k = 0; k < 2; k++) {
+		for (int y = 0; y < 4; y++)
+			for (int x = 0; x < 4; x++) {
+				int dark = interlaced ? y >= 2 : y & 1;
+				int v = dark ? (k ? 92 : 84) : (k ? 156 : 146);
+				int a = k ? ((x & 1) ? v * 88 / 100 : v) : v, b = k ? ((x & 1) ? v : v * 88 / 100) : v;
+				mask_px[k][y * 4 + x] = rgb565(a, b, a);
+			}
+		GX_InitTexObj(&mask_tex[k], mask_px[k], 4, 4, GX_TF_RGB565, GX_REPEAT, GX_REPEAT, GX_FALSE);
+		GX_InitTexObjLOD(&mask_tex[k], GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+	}
+	DCFlushRange(mask_px, sizeof mask_px);
+	GX_InvalidateTexAll();
+	bound = NULL;
+}
+
+// Take the frame out of the GPU's own memory, to draw it again as a picture
+static void take_frame(void) {
+	GX_SetCopyFilter(GX_FALSE, NULL, GX_FALSE, NULL);
+	GX_SetTexCopySrc(0, 0, efb_w, efb_h);
+	GX_SetTexCopyDst(efb_w, efb_h, GX_TF_RGB565, GX_FALSE);
+	GX_CopyTex(capture, GX_TRUE);
+	GX_PixModeSync();
+	GX_InvalidateTexAll();
+	output_setup();
+	GX_InitTexObj(&cap_tex, capture, efb_w, efb_h, GX_TF_RGB565, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObjLOD(&cap_tex, GX_LINEAR, GX_LINEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+	GX_LoadTexObj(&cap_tex, GX_TEXMAP0);
+	bound = NULL;
+}
+
+// a bulging tube: points move in toward the middle near the edges, and the corners are darker
+static void tube_vertex(int i, int j) {
+	f32 u = i / 16.0f, v = j / 12.0f, x = u * 2 - 1, y = v * 2 - 1;
+	f32 px = x * (1 - 0.022f * y * y), py = y * (1 - 0.03f * x * x);
+	f32 dim = 1 - 0.28f * x * x * x * x * y * y - 0.05f * (x * x + y * y);
+	u8 c = (u8)(255 * dim);
+	GX_Position2f32((px + 1) * 0.5f * efb_w, (py + 1) * 0.5f * efb_h);
+	GX_Color4u8(c, c, c, 255);
+	GX_TexCoord2f32(u, v);
+}
+
+static void post_process(void) {
+	if (out_half) {                                     // each output line is the average of a pair
+		take_frame();
+		GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_COPY);
+		GX_SetViewport(0, 0, efb_w, out_mode->efbHeight, 0, 1);
+		begin_quads(4);
+		quad(0, 0, efb_w, efb_h, 0xFFFFFFFF, 0, 0, 1, 1);
+		GX_End();
+		GX_SetViewport(0, 0, efb_w, efb_h, 0, 1);
+	} else {
+		if (gx_filter == FILTER_CRT) {
+			take_frame();
+			GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_COPY);
+			for (int j = 0; j < 12; j++) {
+				GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, 17 * 2);
+				for (int i = 0; i <= 16; i++) { tube_vertex(i, j); tube_vertex(i, j + 1); }
+				GX_End();
+			}
+		}
+		// picture x mask x 2
+		GX_LoadTexObj(&mask_tex[gx_filter == FILTER_CRT], GX_TEXMAP0);
+		GX_SetBlendMode(GX_BM_BLEND, GX_BL_DSTCLR, GX_BL_SRCCLR, GX_LO_CLEAR);
+		begin_quads(4);
+		quad(0, 0, efb_w, efb_h, 0xFFFFFFFF, 0, 0, efb_w / 4.0f, efb_h / 4.0f);
+		GX_End();
+		bound = NULL;
+	}
+	GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+}
+
 void gx_finish(void *fb) {
 	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 	GX_SetColorUpdate(GX_TRUE);
+	took_frame = 1;
+	if (out_half || gx_filter) post_process();
 	GX_CopyDisp(fb, GX_TRUE);
 	GX_DrawDone();
 }
@@ -969,7 +1096,7 @@ void gx_draw_texture_part(int kind, int id, float sx, float sy, float sw, float 
 	const Tex *t = tex_by(kind, id);
 	if (!t || dw <= 0 || dh <= 0) return;
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(dx, dy, dw, dh, rgba, sx / t->pw, sy / t->ph, (sx + sw) / t->pw, (sy + sh) / t->ph);
 	GX_End();
 }
@@ -985,7 +1112,7 @@ void gx_draw_texture(int kind, int id, float x, float y, float scale, u32 rgba) 
 	const Tex *t = tex_by(kind, id);
 	if (!t) return;
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, t->w * scale, t->h * scale, rgba, 0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 	GX_End();
 }
@@ -996,14 +1123,14 @@ void gx_draw_item_icon(int id, float x, float y, float box, u32 rgba) {
 	float sc = 1.0f;
 	if (t->w > box || t->h > box) sc = box / (t->w > t->h ? t->w : t->h);
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x + (box - t->w * sc) / 2, y + (box - t->h * sc) / 2, t->w * sc, t->h * sc, item_color(id, rgba),
 	     0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 	GX_End();
 	u32 tc;
 	if (item_tint(id, rgba, &tc)) {
 		tint_blend(1);
-		GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+		begin_quads(4);
 		quad(x + (box - t->w * sc) / 2, y + (box - t->h * sc) / 2, t->w * sc, t->h * sc, tc,
 		     0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 		GX_End();
@@ -1021,7 +1148,7 @@ static void draw_part(const Tex *t, int sx, int sy, int sw, int sh, f32 px, f32 
 	if (flip) { us[0] = us[3] = u1; us[1] = us[2] = u0; }
 	u8 r = rgba >> 24, g = rgba >> 16, b = rgba >> 8, a = rgba;
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	for (int k = 0; k < 4; k++) {
 		f32 dx = (xs[k] - ox) * scale, dy = (ys[k] - oy) * scale;
 		GX_Position2f32(px + dx * c - dy * sn, py + dx * sn + dy * c);
@@ -1361,13 +1488,13 @@ void gx_menu_stretch(int id, float x, float y, float w, float h, u32 rgba) {
 	if (id < 0 || id >= 32 || !menu_tex[id].loaded) return;
 	const Tex *t = &menu_tex[id];
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, w, h, rgba, 0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 	GX_End();
 }
 void gx_menu_fill(float x, float y, float w, float h, u32 rgba) {
 	bind(&white_tex);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, w, h, rgba, 0, 0, 1, 1);
 	GX_End();
 }
@@ -1446,7 +1573,7 @@ void gx_draw_menu_texture(int id, float x, float y, float scale, u32 rgba) {
 	if (id < 0 || id >= 32 || !menu_tex[id].loaded) return;
 	const Tex *t = &menu_tex[id];
 	bind(t);
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	begin_quads(4);
 	quad(x, y, t->w * scale, t->h * scale, rgba, 0, 0, (f32)t->w / t->pw, (f32)t->h / t->ph);
 	GX_End();
 }

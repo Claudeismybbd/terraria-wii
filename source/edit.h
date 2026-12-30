@@ -29,6 +29,7 @@ int edit_interact(World *w, Player *p, int tx, int ty);
 // For the NPC code: open (open = 1) or close a door at (x, y), or break a block.
 int edit_door(World *w, int open, int x, int y, int direction);
 int edit_kill_tile(World *w, int x, int y);
+extern int edit_no_drop;                            // set: edit_kill_tile leaves no item (WorldGen.KillTile's noItem)
 // For projectiles: sand balls landing, bombs breaking walls
 int edit_place_tile(World *w, int x, int y, int type);
 int edit_kill_wall(World *w, int x, int y);

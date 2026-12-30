@@ -105,7 +105,11 @@ static void music_start(int track) {
 	music_stop();
 	if (track <= 0 || !base_dir[0]) return;
 	char path[192];
-	snprintf(path, sizeof path, "%s/music/music_%d.mp3", base_dir, track);
+	// The files are the game's Wave Bank in order, and its Sound Bank doesn't number them the
+	// same way: Music_4 comes first, then 3, 2 and 1 (then 5 to 8).
+	static const int file_of[9] = { 0, 4, 3, 2, 1, 5, 6, 7, 8 };
+	if (track > 8) return;
+	snprintf(path, sizeof path, "%s/music/music_%d.mp3", base_dir, file_of[track]);
 	music_file = fopen(path, "rb");
 	if (!music_file) return;
 	music_cur = track;

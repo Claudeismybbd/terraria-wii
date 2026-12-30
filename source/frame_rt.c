@@ -102,14 +102,44 @@ static void materialize(VTile *v, int x, int y) {
 	v->lava = tile_lava(t);
 }
 
+// Tiles outside the window that were asked for. They have to remember changes just like the ones
+// inside: breaking a long vine or a tall stack goes from block to block, and if the far ones came
+// back each time they'd be broken again and again (which froze the game).
+#define EXTRA_SIZE 2048                       // a power of 2
+typedef struct { int x, y; unsigned stamp; VTile v, before; } ExtraTile;
+static ExtraTile *extra;
+static unsigned extra_stamp = 1;
+static int extra_count;
+static void extra_reset(void) {
+	if (!extra) extra = (ExtraTile *)calloc(EXTRA_SIZE, sizeof(ExtraTile));
+	extra_stamp++;
+	extra_count = 0;
+}
+
 VTile *vt_get(int x, int y) {
 	FrameWindow *fw = cur_fw;
 	if (fw && x >= fw->x0 - FRAME_MARGIN && x < fw->x0 + fw->w + FRAME_MARGIN &&
 	    y >= fw->y0 - FRAME_MARGIN && y < fw->y0 + fw->h + FRAME_MARGIN)
 		return frame_at(fw, x, y);
-	// outside the window: a throw-away copy (changes to it are discarded)
+	if (fw && extra) {
+		unsigned h = ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u) & (EXTRA_SIZE - 1);
+		while (extra[h].stamp == extra_stamp) {
+			if (extra[h].x == x && extra[h].y == y) return &extra[h].v;
+			h = (h + 1) & (EXTRA_SIZE - 1);
+		}
+		if (extra_count < EXTRA_SIZE * 3 / 4) {
+			ExtraTile *e = &extra[h];
+			e->x = x; e->y = y; e->stamp = extra_stamp;
+			extra_count++;
+			materialize(&e->v, x, y);
+			e->before = e->v;
+			return &e->v;
+		}
+	}
+	// a throw-away copy (changes to it are discarded)
 	VTile *v = &scratch[scratch_next++ & 15];
 	materialize(v, x, y);
+	if (fw) v->active = 0;                    // no room left: nothing there, so that chains end
 	return v;
 }
 
@@ -133,6 +163,7 @@ void frame_window(FrameWindow *fw, const World *world, int x0, int y0, int w, in
 	for (int y = y0; y < y0 + h; y++)
 		for (int x = x0; x < x0 + w; x++) {
 			tf_depth = 0;
+			extra_reset();
 			tf_TileFrame(x, y, 1, 0);
 			tf_depth = 0;
 			tf_WallFrame(x, y, 1);
@@ -175,6 +206,7 @@ int frame_window_scroll(FrameWindow *fw, const World *world, int x0, int y0) {
 		for (int x = x0; x < x0 + fw->w; x++) {
 			if (x >= ox0 && x < ox0 + fw->w && y >= oy0 && y < oy0 + fw->h) continue;   // framed before
 			tf_depth = 0;
+			extra_reset();
 			tf_TileFrame(x, y, 1, 0);
 			tf_depth = 0;
 			tf_WallFrame(x, y, 1);
@@ -212,37 +244,44 @@ void frame_edit_begin(FrameWindow *fw, World *world, int x0, int y0, int w, int 
 			materialize(v, x0 - FRAME_MARGIN + xx, y0 - FRAME_MARGIN + yy);
 		}
 	memcpy(snapshot, fw->v, sizeof(VTile) * W * H);
+	extra_reset();
 	tf_depth = 0;
+}
+
+// put a tile that changed back into the world
+static int write_back(World *world, int x, int y, const VTile *n, const VTile *o) {
+	if (x < 0 || y < 0 || x >= world->width || y >= world->height) return 0;
+	int important = n->active && n->type < 256 && tileFrameImportant[n->type];
+	int frames_changed = important && (n->frameX != o->frameX || n->frameY != o->frameY);
+	if (n->active == o->active && (!n->active || n->type == o->type) && n->wall == o->wall &&
+	    n->liquid == o->liquid && n->lava == o->lava && !frames_changed)
+		return 0;
+	unsigned type = (n->active && n->type < TILE_NONE) ? (unsigned)n->type : TILE_NONE;
+	unsigned wall = (n->wall > 0 && n->wall < 32) ? (unsigned)n->wall : 0;
+	int amount = n->liquid < 0 ? 0 : n->liquid > 255 ? 255 : n->liquid;
+	Tile keep = world_tile(world, x, y);
+	world_set_tile(world, x, y, (Tile)(type | (wall << 8) | (keep & (0x80 | (7u << 13)))));
+	if (n->liquid != o->liquid || n->lava != o->lava) {
+		world_set_liquid(world, x, y, amount, n->lava);
+		if (amount) rt_add_water(x, y);      // moved liquid starts flowing again
+	}
+	if (type != TILE_NONE && tileFrameImportant[type])
+		world_set_saved_frame(world, x, y, n->frameX < 0 ? 0 : n->frameX, n->frameY < 0 ? 0 : n->frameY);
+	else
+		world_remove_saved_frame(world, x, y);
+	return 1;
 }
 
 int frame_edit_end(FrameWindow *fw, World *world) {
 	if (!cur_fw || !fw->v) return 0;
 	int W = fw->w + 2 * FRAME_MARGIN, H = fw->h + 2 * FRAME_MARGIN, changed = 0;
 	for (int yy = 0; yy < H; yy++)
-		for (int xx = 0; xx < W; xx++) {
-			int x = fw->x0 - FRAME_MARGIN + xx, y = fw->y0 - FRAME_MARGIN + yy;
-			if (x < 0 || y < 0 || x >= world->width || y >= world->height) continue;
-			VTile *n = &fw->v[yy * W + xx], *o = &snapshot[yy * W + xx];
-			int important = n->active && n->type < 256 && tileFrameImportant[n->type];
-			int frames_changed = important && (n->frameX != o->frameX || n->frameY != o->frameY);
-			if (n->active == o->active && (!n->active || n->type == o->type) && n->wall == o->wall &&
-			    n->liquid == o->liquid && n->lava == o->lava && !frames_changed)
-				continue;
-			unsigned type = (n->active && n->type < TILE_NONE) ? (unsigned)n->type : TILE_NONE;
-			unsigned wall = (n->wall > 0 && n->wall < 32) ? (unsigned)n->wall : 0;
-			int amount = n->liquid < 0 ? 0 : n->liquid > 255 ? 255 : n->liquid;
-			Tile keep = world_tile(world, x, y);
-			world_set_tile(world, x, y, (Tile)(type | (wall << 8) | (keep & (0x80 | (7u << 13)))));
-			if (n->liquid != o->liquid || n->lava != o->lava) {
-				world_set_liquid(world, x, y, amount, n->lava);
-				if (amount) rt_add_water(x, y);      // moved liquid starts flowing again
-			}
-			if (type != TILE_NONE && tileFrameImportant[type])
-				world_set_saved_frame(world, x, y, n->frameX < 0 ? 0 : n->frameX, n->frameY < 0 ? 0 : n->frameY);
-			else
-				world_remove_saved_frame(world, x, y);
-			changed++;
-		}
+		for (int xx = 0; xx < W; xx++)
+			changed += write_back(world, fw->x0 - FRAME_MARGIN + xx, fw->y0 - FRAME_MARGIN + yy,
+			                      &fw->v[yy * W + xx], &snapshot[yy * W + xx]);
+	if (extra && extra_count)
+		for (int i = 0; i < EXTRA_SIZE; i++)
+			if (extra[i].stamp == extra_stamp) changed += write_back(world, extra[i].x, extra[i].y, &extra[i].v, &extra[i].before);
 	cur_fw = NULL;
 	return changed;
 }
@@ -253,7 +292,7 @@ int rt_new_projectile(double x, double y, double vx, double vy, int type, int da
 	(void)vx; (void)vy; (void)damage; (void)knockBack; (void)owner;
 	if (type != 31 || !cur_fw) return 0;          // 31 = falling sand
 	int tx = (int)(x / 16), ty = (int)(y / 16);
-	int bottom = cur_fw->y0 + cur_fw->h + FRAME_MARGIN - 1;
+	int bottom = ty + 600 < g_Main_maxTilesY - 5 ? ty + 600 : g_Main_maxTilesY - 5;
 	while (ty + 1 <= bottom) {
 		VTile *below = vt_get(tx, ty + 1);
 		if (below->active && (tileSolid[below->type] || tileSolidTop[below->type])) break;

@@ -16,7 +16,8 @@ typedef struct {
 	int   pointer;                      // the pointer is on the screen
 	int   moved;                        // ...and moved (it takes over from the D-pad)
 	int   left;                         // A held (the mouse button)
-	int   up, down, l, r, a, b, plus;   // pressed this frame
+	int   up, down, l, r, a, b, plus, start;   // pressed this frame
+	int autofocus;                      // no pointer: something is always chosen
 	int   lheld, rheld;                 // Left / Right held (sliders repeat)
 } MenuInput;
 
@@ -37,6 +38,7 @@ typedef struct {
 	int   lr_item;                      // Left / Right on this item pick it with "previous" / "next"
 	int   keyboard;                     // a name is typed: draw the on-screen keyboard
 	int   back_item;                    // the item B picks (-1: none)
+	int   first;                        // the item the pad starts on (0: the first that can be picked)
 } MenuPage;
 
 typedef struct {
