@@ -222,6 +222,18 @@ int ui_click(InvUI *ui, World *w, Player *p, float x, float y, int take_one) {
 	return r;
 }
 
+// The button is still down on (x, y): buy another, or take another from the stack, onto the ones
+// already on the cursor (Main.stackSplit). Only ever adds to them.
+int ui_repeat(InvUI *ui, World *w, Player *p, float x, float y, int take_one) {
+	Hit h;
+	if (slot_empty(&ui->held) || !hit_test(ui, x, y, &h)) return 0;
+	const Slot *s = NULL;
+	if (h.area == A_SHOP) s = &ui->shopItems[h.index];
+	else if (take_one && ui->shop <= 0 && (h.area == A_INV || h.area == A_AMMO || h.area == A_COIN || h.area == A_CHEST)) s = slot_at(ui, w, p, &h);
+	if (!s || slot_empty(s) || s->id != ui->held.id || ui->held.stack >= item_max_stack(s->id)) return 0;
+	return ui_click(ui, w, p, x, y, take_one);
+}
+
 static int ui_click_inner(InvUI *ui, World *w, Player *p, float x, float y, int take_one) {
 	Hit h;
 	if (!hit_test(ui, x, y, &h)) {
@@ -264,7 +276,9 @@ static int ui_click_inner(InvUI *ui, World *w, Player *p, float x, float y, int 
 	if (h.area == A_SHOP) {
 		Slot *it = &ui->shopItems[h.index];
 		click_sound = SND_COINS;
-		if (!slot_empty(&ui->held)) {                    // selling what's on the cursor
+		int more = !slot_empty(&ui->held) && ui->held.id == it->id && ui->held.stack < item_max_stack(it->id);
+		if (!slot_empty(&ui->held) && !more) {           // selling what's on the cursor: only on an empty spot
+			if (!slot_empty(it)) return 0;
 			if (ui->held.id >= 71 && ui->held.id <= 74) return 0;   // (not money itself)
 			long v = (long)item_def(ui->held.id)->value / 5 * ui->held.stack;
 			if (item_def(ui->held.id)->value > 0) player_give_money(p, v < 1 ? 1 : v);
@@ -273,8 +287,8 @@ static int ui_click_inner(InvUI *ui, World *w, Player *p, float x, float y, int 
 		}
 		if (slot_empty(it)) return 0;
 		if (!player_pay(p, item_def(it->id)->value)) return 0;   // buying one
-		ui->held.id = it->id;
-		ui->held.stack = 1;
+		if (!more) { ui->held.id = it->id; ui->held.stack = 0; }
+		ui->held.stack++;
 		return 1;
 	}
 	Slot *s = slot_at(ui, w, p, &h);
@@ -396,7 +410,7 @@ void ui_draw(const InvUI *ui, const Player *p, const World *w, float cx, float c
 			draw_slot(MISC_INV_BACK2 + 4, X0 + (i % 10) * PITCH, chest_y() + (i / 10) * PITCH, SC, &ui->shopItems[i], normal);
 		float bx = X0 + 10 * PITCH + 6;
 		gx_overlay_text((int)bx, (int)chest_y(), "Shop", 255);
-		gx_overlay_text((int)bx, (int)chest_y() + 24, "B: buy", 170);
+		gx_overlay_text((int)bx, (int)chest_y() + 24, "B: buy, hold for more", 170);
 		gx_overlay_text((int)bx, (int)chest_y() + 42, "C/Up: sell", 170);
 	} else if (ui->chest >= 0) {
 		const Slot *items = open_items(ui, w, p);
@@ -1240,7 +1254,10 @@ static void cui_hints(const InvUI *ui, const Player *p, const Hit *h, const Slot
 		int sel = cui_selected_recipe(ui);
 		if (sel >= 0 && c_can[sel] && !held) H(CUI_BTN_A, 0, 0, "A", "Craft");
 	} else if (ui->section == CUI_SEC_CHEST && ui->shop > 0) {
-		if (under && h && h->area == A_SHOP) H(CUI_BTN_A, 0, 0, "A", "Buy");
+		if (under && h && h->area == A_SHOP) {
+			if (!held) H(CUI_BTN_A, 0, 0, "A", item_max_stack(under->id) > 1 ? "Buy (hold for more)" : "Buy");
+			else if (under->id == ui->held.id && ui->held.stack < item_max_stack(under->id)) H(CUI_BTN_A, 0, 0, "A", "Buy more");
+		}
 		else if (held && !under) H(CUI_BTN_A, 0, 0, "A", "Sell");
 	} else if (h && (h->area == A_INV || h->area == A_COIN || h->area == A_AMMO || h->area == A_CHEST ||
 	                 h->area == A_ARMOR || h->area == A_TRASH)) {
@@ -1351,9 +1368,9 @@ static void cui_draw(const InvUI *ui, const Player *p, const World *w, float cx,
 			text_c(px_(ui, 54), py_(CLIENT + 66), "Loot all", 255);
 			text_c(px_(ui, 54), py_(CLIENT + 114), "Deposit", 255);
 		} else {
-			gx_overlay_text((int)px_(ui, 8), (int)py_(CLIENT + 60), "B: buy", 200);
-			gx_overlay_text((int)px_(ui, 8), (int)py_(CLIENT + 80), "Drop to", 200);
-			gx_overlay_text((int)px_(ui, 8), (int)py_(CLIENT + 96), "sell", 200);
+			gx_overlay_text((int)px_(ui, 8), (int)py_(CLIENT + 60), "To sell,", 200);
+			gx_overlay_text((int)px_(ui, 8), (int)py_(CLIENT + 76), "use an", 200);
+			gx_overlay_text((int)px_(ui, 8), (int)py_(CLIENT + 92), "empty box", 200);
 		}
 		break;
 	case CUI_SEC_CRAFT: {

@@ -62,6 +62,8 @@ int  ui_over(const InvUI *ui, float x, float y);
 // A click at (x, y): take_one = 0 for B (pick up / put down / swap / craft),
 // 1 for the second button (take one item from a stack). Returns 1 if it did something.
 int  ui_click(InvUI *ui, World *w, Player *p, float x, float y, int take_one);
+// The same while the button stays down: buys or takes more of what's on the cursor.
+int  ui_repeat(InvUI *ui, World *w, Player *p, float x, float y, int take_one);
 void ui_draw(const InvUI *ui, const Player *p, const World *w, float cx, float cy);
 // When the inventory is closed: hotbar with stack counts, and hearts.
 void ui_draw_hud(const InvUI *ui, const Player *p, const World *w);

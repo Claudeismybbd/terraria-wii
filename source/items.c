@@ -15,7 +15,9 @@ static unsigned name_hash(const char *s) {
 // The real one, from Terraria 1.0.0.0 (item 126 there, Item.SetDefaults; removed by 1.0.6.1),
 // with its own picture (Item_126 of 1.0.0.0, packed as item 382).
 const ItemDef item_zapinator = {
-	.type = ITEM_ZAPINATOR, .name = "Zapinator", .maxStack = 1, .useStyle = 5, .useTime = 8, .useAnimation = 8,
+	.type = ITEM_ZAPINATOR, .name = "Zapinator", .maxStack = 1,
+	.createTile = -1, .createWall = -1, .headSlot = -1, .bodySlot = -1, .legSlot = -1,   // (0 is dirt, and real armor)
+	.useStyle = 5, .useTime = 8, .useAnimation = 8,
 	.autoReuse = 1, .width = 24, .height = 28, .damage = 50, .knockBack = 3, .shoot = 20, .shootSpeed = 12,
 	.noMelee = 1, .scale = 0.8f, .rare = 4, .value = 0, .useSound = 12,
 };

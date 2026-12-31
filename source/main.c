@@ -758,6 +758,16 @@ static void game_hints(const InvUI *ui, const Player *p, int free_cam) {
 	}
 }
 
+// A button held down does its thing again and again, faster and faster (Main.stackSplit, stackDelay)
+static int hold_split, hold_delay, hold_counter;
+static void hold_start(void) { hold_split = 15; hold_delay = 7; hold_counter = 0; }
+static int hold_again(void) {
+	if (++hold_counter >= 30) { hold_counter = 0; if (--hold_delay < 2) hold_delay = 2; }
+	if (--hold_split > 0) return 0;
+	hold_split = hold_delay;
+	return 1;
+}
+
 // Dev options: how long the parts of a frame take on this machine (averages of the last second)
 static int perf_ticks;
 static void perf_lines(char *a, char *b, int cap) {
@@ -849,15 +859,16 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 				menu = 0;
 			}
 			// A crafts; holding it keeps crafting, faster and faster (UI.stackSplit / stackDelay)
-			static int split, delay, counter;
+			// (in a shop it buys more, and the second button takes more from a stack)
 			if (menu && (keys_down & K_A)) {
 				if (ui_nav_press(&ui, w, p, 0)) dirty = 1;
-				split = 15; delay = 7; counter = 0;
-			} else if (menu && (keys_held & K_A) && ui_nav_on_recipe(&ui)) {
-				if (++counter >= 30) { counter = 0; if (--delay < 2) delay = 2; }
-				if (--split <= 0) { if (ui_nav_press(&ui, w, p, 0)) dirty = 1; split = delay; }
-			}
-			if (menu && (keys_down & K_TWO) && ui_nav_press(&ui, w, p, 1)) dirty = 1;
+				hold_start();
+			} else if (menu && (keys_held & K_A)) {
+				if (hold_again() && (ui_nav_on_recipe(&ui) ? ui_nav_press(&ui, w, p, 0) : ui_repeat(&ui, w, p, ui.navX, ui.navY, 0))) dirty = 1;
+			} else if (menu && (keys_down & K_TWO)) {
+				if (ui_nav_press(&ui, w, p, 1)) dirty = 1;
+				hold_start();
+			} else if (menu && (keys_held & K_TWO) && hold_again() && ui_repeat(&ui, w, p, ui.navX, ui.navY, 1)) dirty = 1;
 		} else if (p->itemAnimation == 0) {        // the game doesn't switch items mid-swing
 			if (keys_down & K_PLUS)  p->selectedItem = (p->selectedItem + 1) % HOTBAR_SIZE;
 			if (keys_down & K_MINUS) p->selectedItem = (p->selectedItem + HOTBAR_SIZE - 1) % HOTBAR_SIZE;
@@ -972,6 +983,9 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		} else if (ui.open && cursor_valid && !free_cam) {
 			if ((keys_down & K_B) && ui_click(&ui, w, p, cursor_x, cursor_y, 0)) dirty = 1;
 			if ((keys_down & K_ALT) && !menu && over_ui && ui_click(&ui, w, p, cursor_x, cursor_y, 1)) dirty = 1;
+			if (!menu && (keys_down & (K_B | K_ALT))) hold_start();
+			else if (!menu && (keys_held & (K_B | K_ALT)) && hold_again() &&
+			         ui_repeat(&ui, w, p, cursor_x, cursor_y, !(keys_held & K_B))) dirty = 1;
 		}
 		// using the selected item in the world
 		int using = !free_cam && !p->dead && cursor_valid && !over_ui && !menu && slot_empty(&ui.held) && (keys_held & K_B);
