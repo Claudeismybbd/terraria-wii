@@ -4,9 +4,12 @@
 // so every multi-byte value is assembled byte by byte.
 
 #include "world.h"
+#include "sdfast.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #ifdef GEKKO
 #include <ogcsys.h>
@@ -59,10 +62,17 @@ static const uint8_t frame_important_list[] = {
 };
 static uint8_t frame_important[256];
 
+// ---- the file buffer ----
+// Worlds are big (24 to 98 MB), and the SD card's driver is only fast when it gets whole pieces at
+// once: into memory lined up on 32 bytes, straight through open/read/write (stdio, or a buffer that
+// isn't lined up, makes it work in pieces of 4 KB). Loading and saving share this one.
+#define IO_SIZE (128 * 1024)
+static uint8_t io_buf[IO_SIZE] __attribute__((aligned(32)));
+
 // ---- buffered little-endian reader ----
 typedef struct {
-	FILE    *f;
-	uint8_t  buf[64 * 1024];
+	int      fd;
+	uint8_t *buf;
 	size_t   len, pos;
 	int      eof;
 	long     total, consumed;
@@ -70,15 +80,31 @@ typedef struct {
 
 static int rd_fill(Reader *r) {
 	r->consumed += (long)r->len;
-	r->len = fread(r->buf, 1, sizeof r->buf, r->f);
+	ssize_t n = read(r->fd, r->buf, IO_SIZE);
+	r->len = n > 0 ? (size_t)n : 0;
 	r->pos = 0;
 	if (r->len == 0) { r->eof = 1; return 0; }
 	return 1;
 }
 
+static long read_all(int fd, uint8_t *to, long n) {
+	long got = 0;
+	while (got < n) {
+		ssize_t k = read(fd, to + got, (size_t)(n - got));
+		if (k <= 0) break;
+		got += (long)k;
+	}
+	return got;
+}
+
 static inline uint8_t rd_u8(Reader *r) {
 	if (r->pos >= r->len && !rd_fill(r)) return 0;
 	return r->buf[r->pos++];
+}
+static inline int16_t rd_i16(Reader *r) {      // (one after the other: in one expression the order is up to the compiler)
+	unsigned a = rd_u8(r), b;
+	b = rd_u8(r);
+	return (int16_t)(a | (b << 8));
 }
 static int32_t rd_i32(Reader *r) {
 	uint32_t a = rd_u8(r), b = rd_u8(r), c = rd_u8(r), d = rd_u8(r);
@@ -322,8 +348,8 @@ static int read_chests(World *w) {
 	return 0;
 }
 
-int world_load(const char *path, World *w, world_progress_fn progress, const char **err) {
-	static Reader r;   // big buffer, keep it off the stack
+static int load_world(const char *path, World *w, world_progress_fn progress, const char **err) {
+	Reader r;
 	memset(w, 0, sizeof *w);
 	memset(&r, 0, sizeof r);
 	world_liquid_clear();
@@ -331,17 +357,17 @@ int world_load(const char *path, World *w, world_progress_fn progress, const cha
 	for (size_t i = 0; i < sizeof frame_important_list; i++)
 		frame_important[frame_important_list[i]] = 1;
 
-	r.f = fopen(path, "rb");
-	if (!r.f) { *err = "could not open file"; return -1; }
-	fseek(r.f, 0, SEEK_END);
-	r.total = ftell(r.f);
-	fseek(r.f, 0, SEEK_SET);
+	r.buf = io_buf;
+	r.fd = open(path, O_RDONLY);
+	if (r.fd < 0) { *err = "could not open file"; return -1; }
+	r.total = (long)lseek(r.fd, 0, SEEK_END);
+	lseek(r.fd, 0, SEEK_SET);
 
 	// ---- header ----
 	w->release = rd_i32(&r);
 	if (w->release != WORLD_RELEASE) {
 		*err = "not a Terraria 1.0.6.1 world (wrong release number)";
-		fclose(r.f);
+		close(r.fd);
 		return -2;
 	}
 	rd_str(&r, w->name, sizeof w->name);
@@ -370,16 +396,16 @@ int world_load(const char *path, World *w, world_progress_fn progress, const cha
 	long header_len = r.consumed + (long)r.pos;
 	if (w->width <= 0 || w->height <= 0 || w->width > 20000 || w->height > 5000) {
 		*err = "world size looks wrong";
-		fclose(r.f);
+		close(r.fd);
 		return -3;
 	}
 
 	size_t count = (size_t)w->width * (size_t)w->height;
 	w->tiles = (Tile *)tiles_alloc(count * sizeof(Tile));
-	if (!w->tiles) { *err = "not enough memory for this world"; fclose(r.f); return -4; }
+	if (!w->tiles) { *err = "not enough memory for this world"; close(r.fd); return -4; }
 
 	w->lit = (uint8_t *)calloc((count + 7) / 8, 1);
-	if (!w->lit) { *err = "not enough memory for the lighting flags"; tiles_release(w->tiles); w->tiles = NULL; fclose(r.f); return -7; }
+	if (!w->lit) { *err = "not enough memory for the lighting flags"; tiles_release(w->tiles); w->tiles = NULL; close(r.fd); return -7; }
 
 	// ---- tiles, column by column ----
 	int last_pct = -1;
@@ -390,13 +416,13 @@ int world_load(const char *path, World *w, world_progress_fn progress, const cha
 			if (rd_u8(&r)) {                 // active
 				type = rd_u8(&r);
 				if (frame_important[type]) {
-					int16_t fx = (int16_t)(rd_u8(&r) | (rd_u8(&r) << 8));
-					int16_t fy = (int16_t)(rd_u8(&r) | (rd_u8(&r) << 8));
+					int16_t fx = rd_i16(&r);
+					int16_t fy = rd_i16(&r);
 					w->frameTiles++;
 					if (!keep_frame(w, (uint32_t)((size_t)x * w->height + y), fx, fy)) {
 						*err = "not enough memory for furniture frames";
 						tiles_release(w->tiles); w->tiles = NULL; free(w->lit); w->lit = NULL;
-						fclose(r.f);
+						close(r.fd);
 						return -6;
 					}
 				}
@@ -424,7 +450,7 @@ int world_load(const char *path, World *w, world_progress_fn progress, const cha
 		if (r.eof) {
 			*err = "file ended early (world is cut off or not a 1.0.6 world)";
 			tiles_release(w->tiles); w->tiles = NULL; free(w->lit); w->lit = NULL;
-			fclose(r.f);
+			close(r.fd);
 			return -5;
 		}
 		int pct = (int)((long long)(x + 1) * 100 / w->width);
@@ -440,15 +466,15 @@ int world_load(const char *path, World *w, world_progress_fn progress, const cha
 		*err = "not enough memory";
 		free(w->header); free(w->tail); w->header = w->tail = NULL;
 		tiles_release(w->tiles); w->tiles = NULL; free(w->lit); w->lit = NULL;
-		fclose(r.f);
+		close(r.fd);
 		return -8;
 	}
-	fseek(r.f, 0, SEEK_SET);
-	size_t got = fread(w->header, 1, header_len, r.f);
-	fseek(r.f, w->tilesEnd, SEEK_SET);
-	got += fread(w->tail, 1, w->tailLen, r.f);
-	fclose(r.f);
-	if (got != (size_t)(header_len + w->tailLen)) {
+	lseek(r.fd, 0, SEEK_SET);
+	long got = read_all(r.fd, w->header, header_len);
+	lseek(r.fd, w->tilesEnd, SEEK_SET);
+	got += read_all(r.fd, w->tail, w->tailLen);
+	close(r.fd);
+	if (got != header_len + w->tailLen) {
 		*err = "could not read the whole file";
 		free(w->header); free(w->tail); w->header = w->tail = NULL;
 		tiles_release(w->tiles); w->tiles = NULL; free(w->lit); w->lit = NULL;
@@ -524,42 +550,55 @@ void world_remove_saved_frame(World *w, int x, int y) {
 	w->frameCount--;
 }
 
-// ---- saving (WorldGen.saveWorld, release 22) ----
-typedef struct {
-	FILE *f;
-	uint8_t buf[64 * 1024];
-	size_t n;
-	int bad;
-} Writer;
+int world_load(const char *path, World *w, world_progress_fn progress, const char **err) {
+	sd_fast_begin(0);
+	int rc = load_world(path, w, progress, err);
+	sd_fast_end();
+	return rc;
+}
 
-static void wr_flush(Writer *o) {
-	if (o->n && fwrite(o->buf, 1, o->n, o->f) != o->n) o->bad = 1;
+// ---- saving (WorldGen.saveWorld, release 22) ----
+int wr_open(Writer *o, const char *path) {
+	memset(o, 0, sizeof *o);
+	o->buf = io_buf;
+	o->cap = IO_SIZE;
+	o->fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	if (o->fd < 0) return 0;
+	sd_fast_begin(1);
+	return 1;
+}
+void wr_flush(Writer *o) {
+	size_t at = 0;
+	while (at < o->n && !o->bad) {
+		ssize_t k = write(o->fd, o->buf + at, o->n - at);
+		if (k <= 0) o->bad = 1; else at += (size_t)k;
+	}
 	o->n = 0;
 }
-static inline void wr_u8(Writer *o, uint8_t v) {
-	if (o->n == sizeof o->buf) wr_flush(o);
-	o->buf[o->n++] = v;
+int wr_close(Writer *o) {                     // 1 if everything was written
+	wr_flush(o);
+	if (close(o->fd) != 0) o->bad = 1;
+	if (!sd_fast_end()) o->bad = 1;
+	return !o->bad;
 }
-static void wr_i32(Writer *o, int32_t v) {
+void wr_i32(Writer *o, int32_t v) {
 	wr_u8(o, (uint8_t)v); wr_u8(o, (uint8_t)(v >> 8)); wr_u8(o, (uint8_t)(v >> 16)); wr_u8(o, (uint8_t)(v >> 24));
 }
-static void wr_bytes(Writer *o, const uint8_t *p, long len) {
+void wr_bytes(Writer *o, const uint8_t *p, long len) {
 	for (long i = 0; i < len; i++) wr_u8(o, p[i]);
 }
 
 int world_save(const World *w, const char *path, world_progress_fn progress, const char **err) {
-	static Writer o;
+	Writer o;
 	char tmp[300], bak[300];
 	snprintf(tmp, sizeof tmp, "%s.tmp", path);
 	snprintf(bak, sizeof bak, "%s.bak", path);
 	if (!w->chests) { *err = "no chest data"; return -5; }
-	memset(&o, 0, sizeof o);
-	o.f = fopen(tmp, "wb");
-	if (!o.f) { *err = "could not create the save file"; return -1; }
+	if (!wr_open(&o, tmp)) { *err = "could not create the save file"; return -1; }
 
 	// header, with the current time of day put back in
 	uint8_t *h = (uint8_t *)malloc(w->headerLen);
-	if (!h) { fclose(o.f); remove(tmp); *err = "not enough memory"; return -2; }
+	if (!h) { wr_close(&o); remove(tmp); *err = "not enough memory"; return -2; }
 	memcpy(h, w->header, w->headerLen);
 	uint64_t tb;
 	memcpy(&tb, &w->time, sizeof tb);
@@ -657,9 +696,7 @@ int world_save(const World *w, const char *path, world_progress_fn progress, con
 	}
 	wr_u8(&o, 0);
 	wr_bytes(&o, w->tail + w->npcsEnd, w->tailLen - w->npcsEnd);           // name and ID check
-	wr_flush(&o);
-	if (fclose(o.f) != 0) o.bad = 1;
-	if (o.bad) { remove(tmp); *err = "writing the save file failed (card full?)"; return -3; }
+	if (!wr_close(&o)) { remove(tmp); *err = "writing the save file failed (card full?)"; return -3; }
 
 	// keep the previous save as .bak, like the game
 	remove(bak);

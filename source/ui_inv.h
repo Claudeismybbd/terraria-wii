@@ -42,7 +42,10 @@ void ui_nav_reset(InvUI *ui);
 void ui_nav_move(InvUI *ui, Player *p, int dir);          // 0 up, 1 down, 2 left, 3 right
 void ui_nav_section(InvUI *ui, int delta);     // next / previous tab
 int  ui_nav_press(InvUI *ui, World *w, Player *p, int take_one);
-extern int ui_gc_labels;                                 // show GameCube buttons in the hints
+// The controller used last: the button hints are for that one
+enum { PAD_WII, PAD_GC, PAD_CLASSIC };
+extern int ui_pad;
+#define BY_PAD(wii, gc, classic) (ui_pad == PAD_GC ? (gc) : ui_pad == PAD_CLASSIC ? (classic) : (wii))
 void ui_nav_category(InvUI *ui, Player *p, int delta);   // previous / next crafting category
 int  ui_nav_on_recipe(const InvUI *ui);                  // the focus is on the chosen recipe (hold A to keep crafting)
 

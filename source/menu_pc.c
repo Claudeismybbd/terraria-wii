@@ -632,7 +632,7 @@ int menu_frame(MenuPage *pg, MenuState *st, const MenuInput *in, void *fb, char 
 
 	// copyright and version (Mouse_Text)
 	const char *cr = "Copyright \xC2\xA9 2011 Re-Logic", *ver = "v1.0.6.1";
-	for (int k = 0; k < 5; k++) {
+	for (int k = 0; k < 5 && !pg->keyboard; k++) {
 		u32 c;
 		if (k == 4) { int v = (255 + logo_level) / 2; c = col(v, v, v, (u8)(255 * 0.3f)); }
 		else c = col(0, 0, 0, (u8)(255 * 0.3f));

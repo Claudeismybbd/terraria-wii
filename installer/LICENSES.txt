@@ -1,5 +1,5 @@
 Terraria Wii's installer includes these programs, unchanged unless noted. None of them end up on your
-SD card except the Wii libraries, which are linked into the game.
+SD card except the Wii libraries, which are linked into the game, and the button icons.
 
 - Python 3.12 (PSF License) and numpy, pillow, dnfile, dncil, pefile (BSD, MIT-CMU, MIT, Apache 2.0, MIT)
 - Node.js (MIT) and the xnb package with its dependencies (see each package's own license)
@@ -8,6 +8,7 @@ SD card except the Wii libraries, which are linked into the game.
   the installer's window. Source and license: https://github.com/scfried/soft-type-jersey
 - The installer's icon is the pick emoji from Twemoji, Copyright Twitter, Inc and other contributors (CC BY 4.0):
   https://creativecommons.org/licenses/by/4.0/   https://github.com/twitter/twemoji (here: github.com/jdecked/twemoji)
+- The controller button icons are from "Input Prompts" by Kenney (www.kenney.nl), public domain (CC0). These do end up in the game.
 - GCC 14.2.0 and GNU Binutils 2.42 (GPLv3), built from unmodified source for target powerpc-eabi.
   Source: https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/ and https://ftp.gnu.org/gnu/binutils/
 - GMP, MPFR and MPC (LGPLv3), linked into GCC. Source: https://ftp.gnu.org/gnu/

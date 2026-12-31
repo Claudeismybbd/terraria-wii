@@ -8,7 +8,7 @@ converted to C, its pictures, sounds and music) is made here, on your computer, 
 
 Optional extras:
     --console  "<folder>"   the console edition's look (Xbox 360 / TerrariaOGC files, see README)
-    --wiiu-font "<file>"    controller button icons, from a Wii U bold font texture dump (.tga)
+    --wiiu-font "<file>"    the Wii U edition's own button icons, from its bold font texture dump (.tga)
     --zapinator "<file>"    Item_126.xnb from Terraria 1.0.0.0, the picture for the test Zapinator
     --no-music              skip the music (it needs ffmpeg)
     --build                 also run `make` (needs devkitPPC) and put boot.dol on the SD folder
@@ -194,6 +194,7 @@ def make_console(found, wiiu_font):
     tool("make_ui_pack.py", found["_sheetSprites.cs"], found["_sheetsprites.tga"], found["cursor.tga"],
          os.path.dirname(found["small.dds"]), found["FontSmall.cs"], pak, os.path.join(SRC, "font_gen.c"))
     tool("make_recipe_cats.py", found["Recipe.cs"], SRC)
+    tool("add_kenney_icons.py", pak, pak, os.path.join(TOOLS, "pak_add.py"))
     if wiiu_font:
         tool("add_button_icons.py", wiiu_font, pak, pak, os.path.join(TOOLS, "pak_add.py"))
 

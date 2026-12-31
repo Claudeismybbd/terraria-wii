@@ -10,9 +10,11 @@ enum { CUI_INVENTORY_BACK, CUI_INVENTORY_BACK2, CUI_INVENTORY_BACK3, CUI_INVENTO
        CUI_CRAFTCATEGORY_6, CUI_ARROWR, CUI_ARROWD, CUI_TRASH, CUI_HEART, CUI_HEART_EMPTY, CUI_MANA, CUI_MANA_EMPTY,
        CUI_ITEM_48, CUI_CURSOR, CUI_FONT_SMALL, CUI_FONT_SMALL2 };
 
-// Button icons from the Wii U edition's font (Cemu texture dump), added by tools/add_button_icons.py
+// Button icons, added by tools/add_kenney_icons.py. CUI_BTN_*: Wii Remote, Nunchuk and Classic Controller
+// (these can also come from the Wii U edition's font: tools/add_button_icons.py); CUI_GC_*: GameCube
 enum { CUI_BTN_L = 40, CUI_BTN_R, CUI_BTN_LSTICK, CUI_BTN_RSTICK, CUI_BTN_DPAD, CUI_BTN_MINUS, CUI_BTN_PLUS, CUI_BTN_HOME,
        CUI_BTN_Y, CUI_BTN_X, CUI_BTN_A, CUI_BTN_B, CUI_BTN_L3, CUI_BTN_R3, CUI_BTN_CZL, CUI_BTN_CZR, CUI_BTN_LWIDE,
-       CUI_BTN_RWIDE, CUI_BTN_BTRIG, CUI_BTN_ONE, CUI_BTN_TWO, CUI_BTN_NSTICK, CUI_BTN_Z, CUI_BTN_C, CUI_BTN_ZL, CUI_BTN_ZR };
+       CUI_BTN_RWIDE, CUI_BTN_BTRIG, CUI_BTN_ONE, CUI_BTN_TWO, CUI_BTN_NSTICK, CUI_BTN_Z, CUI_BTN_C, CUI_BTN_ZL, CUI_BTN_ZR,
+       CUI_GC_A, CUI_GC_B, CUI_GC_X, CUI_GC_Y, CUI_GC_Z, CUI_GC_L, CUI_GC_R, CUI_GC_START, CUI_GC_STICK };
 
 #endif

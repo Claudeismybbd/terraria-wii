@@ -150,4 +150,16 @@ void world_set_liquid(World *w, int x, int y, int amount, int lava);
 void world_set_liquid_flags(World *w, int x, int y, int flags);
 void world_liquid_clear(void);                                    // when a world is loaded or freed
 
+// Writing a big file fast (see world.c). One at a time: they share a buffer.
+typedef struct { int fd; uint8_t *buf; size_t n, cap; int bad; } Writer;
+int  wr_open(Writer *o, const char *path);
+void wr_flush(Writer *o);
+int  wr_close(Writer *o);                     // 1 if everything was written
+static inline void wr_u8(Writer *o, uint8_t v) {
+	if (o->n == o->cap) wr_flush(o);
+	o->buf[o->n++] = v;
+}
+void wr_i32(Writer *o, int32_t v);
+void wr_bytes(Writer *o, const uint8_t *p, long len);
+
 #endif

@@ -625,7 +625,6 @@ static int wrap_lines(const char *t, char lines[12][CHAT_COLS + 1]) {
 }
 
 long nurse_cost(const Player *p);
-extern int ui_gc_labels;
 
 // The buttons each town NPC has (Main.DrawChat)
 static const char *button1(const InvUI *ui, const Player *p, char *buf, int n) {
@@ -666,8 +665,9 @@ int ui_chat_open(const InvUI *ui) { return ui->talk >= 0 && ui->chat[0]; }
 // choice, B to close), so it works without pointing. Pointing and clicking still works.
 static void cui_rect(int tex, float x, float y, float w, float h, int alpha);
 static float hint_icon(int id, float x, float y);
-static int chat_icons(void) { int w, h; return gx_texture_size(TEX_UI, CUI_BTN_A, &w, &h); }
-static int close_icon(void) { return ui_gc_labels ? CUI_BTN_B : CUI_BTN_BTRIG; }
+static int chat_icons(void) { int w, h; return gx_texture_size(TEX_UI, BY_PAD(CUI_BTN_A, CUI_GC_A, CUI_BTN_A), &w, &h); }
+static int a_icon(void) { return BY_PAD(CUI_BTN_A, CUI_GC_A, CUI_BTN_A); }
+static int close_icon(void) { return BY_PAD(CUI_BTN_BTRIG, CUI_GC_B, CUI_BTN_B); }
 static float icon_w(int id) { int w, h; return gx_texture_size(TEX_UI, id, &w, &h) ? w * 17.0f / 28 : 0; }
 
 // Where the two choices sit: [icon] label, then [icon] Close
@@ -677,7 +677,7 @@ static void chat_buttons(const InvUI *ui, const char *b1, float *x1, float *w1, 
 	int ic = chat_icons();
 	*x1 = x; *w1 = 0;
 	if (b1) {
-		*w1 = (ic ? icon_w(CUI_BTN_A) + 4 : gx_text_width("A") + 5) + gx_text_width(b1);
+		*w1 = (ic ? icon_w(a_icon()) + 4 : gx_text_width("A") + 5) + gx_text_width(b1);
 		x += *w1 + 28;
 	}
 	*x2 = x;
@@ -705,7 +705,7 @@ void ui_draw_chat(const InvUI *ui, const Player *p, float cx, float cy) {
 		if (!t) continue;
 		float x = k ? x2 : x1, bw = k ? w2 : w1;
 		int hot = cy >= by && cy < by + 18 && cx >= x && cx < x + bw;
-		if (ic) x += hint_icon(k ? close_icon() : CUI_BTN_A, x, by - 1) + 4;
+		if (ic) x += hint_icon(k ? close_icon() : a_icon(), x, by - 1) + 4;
 		else {
 			gx_overlay_text_color((int)x, by, k ? "B" : "A", 0xFFE650FF, 255);
 			x += gx_text_width("A") + 5;
@@ -1095,7 +1095,7 @@ static void cui_rect(int tex, float x, float y, float w, float h, int alpha) {
 }
 
 // a slot back and its item (UI.DrawInventoryItem): picture fitted, stack count
-int ui_gc_labels;
+int ui_pad;
 static int g_count_color;                          // stack count colour for the next cui_slot (0 = white)
 static int g_focus_on;                             // D-pad focus: that slot gets the yellow back
 static float g_focus_x, g_focus_y;
@@ -1223,9 +1223,8 @@ static float hint_icon(int id, float x, float y) {          // returns the width
 
 // A row of button hints: icons (or yellow letters without the icons), each followed by what it does
 void ui_draw_hints(const UIHint *k, int n, float x, float y) {
-	int icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
 	for (int i = 0; i < n; i++) {
-		if (icons && k[i].icon[0]) {
+		if (k[i].icon[0] && gx_texture_size(TEX_UI, k[i].icon[0], &(int){0}, &(int){0})) {
 			for (int j = 0; j < 3 && k[i].icon[j]; j++) x += hint_icon(k[i].icon[j], x, y) + 1;
 			x += 3;
 		} else {
@@ -1239,37 +1238,38 @@ void ui_draw_hints(const UIHint *k, int n, float x, float y) {
 
 static void cui_hints(const InvUI *ui, const Player *p, const Hit *h, const Slot *tip) {
 	Hint k[8];
-	int n = 0, gc = ui_gc_labels;
+	int n = 0;
 #define H(i0, i1, i2, a, t) do { k[n].icon[0] = i0; k[n].icon[1] = i1; k[n].icon[2] = i2; k[n].alt = a; k[n].text = t; n++; } while (0)
-	int two = gc ? CUI_BTN_X : CUI_BTN_TWO;
-	const char *two_s = gc ? "X" : "2";
-	H(gc ? CUI_BTN_B : CUI_BTN_BTRIG, 0, 0, "B", "Close");
-	if (gc) H(CUI_BTN_Z, CUI_BTN_LWIDE, CUI_BTN_RWIDE, "Z+L R", "Switch Menu");
+	int two = BY_PAD(CUI_BTN_TWO, CUI_GC_X, CUI_BTN_X), a = a_icon();
+	const char *two_s = BY_PAD("2", "X", "X");
+	H(close_icon(), 0, 0, "B", "Close");
+	if (ui_pad == PAD_GC) H(CUI_GC_Z, CUI_GC_L, CUI_GC_R, "Z+L R", "Switch Menu");
+	else if (ui_pad == PAD_CLASSIC) H(CUI_BTN_ZL, CUI_BTN_ZR, 0, "ZL ZR", "Switch Menu");
 	else H(CUI_BTN_MINUS, CUI_BTN_PLUS, 0, "- +", "Switch Menu");
 	int held = !slot_empty(&ui->held);
 	const Slot *under = tip && !slot_empty(tip) ? tip : NULL;
 	if (ui->section == CUI_SEC_CRAFT) {
-		if (gc) H(CUI_BTN_LWIDE, CUI_BTN_RWIDE, 0, "L R", "Switch Category");
+		if (ui_pad != PAD_WII) H(BY_PAD(0, CUI_GC_L, CUI_BTN_LWIDE), BY_PAD(0, CUI_GC_R, CUI_BTN_RWIDE), 0, "L R", "Switch Category");
 		else H(CUI_BTN_Z, CUI_BTN_C, 0, "Z C", "Switch Category");
 		int sel = cui_selected_recipe(ui);
-		if (sel >= 0 && c_can[sel] && !held) H(CUI_BTN_A, 0, 0, "A", "Craft");
+		if (sel >= 0 && c_can[sel] && !held) H(a, 0, 0, "A", "Craft");
 	} else if (ui->section == CUI_SEC_CHEST && ui->shop > 0) {
 		if (under && h && h->area == A_SHOP) {
-			if (!held) H(CUI_BTN_A, 0, 0, "A", item_max_stack(under->id) > 1 ? "Buy (hold for more)" : "Buy");
-			else if (under->id == ui->held.id && ui->held.stack < item_max_stack(under->id)) H(CUI_BTN_A, 0, 0, "A", "Buy more");
+			if (!held) H(a, 0, 0, "A", item_max_stack(under->id) > 1 ? "Buy (hold for more)" : "Buy");
+			else if (under->id == ui->held.id && ui->held.stack < item_max_stack(under->id)) H(a, 0, 0, "A", "Buy more");
 		}
-		else if (held && !under) H(CUI_BTN_A, 0, 0, "A", "Sell");
+		else if (held && !under) H(a, 0, 0, "A", "Sell");
 	} else if (h && (h->area == A_INV || h->area == A_COIN || h->area == A_AMMO || h->area == A_CHEST ||
 	                 h->area == A_ARMOR || h->area == A_TRASH)) {
 		if (!held && under) {
-			H(CUI_BTN_A, 0, 0, "A", "Take");
+			H(a, 0, 0, "A", "Take");
 			if (under->stack > 1) H(two, 0, 0, two_s, "Take One");
 		} else if (held) {
-			if (h->area == A_TRASH) H(CUI_BTN_A, 0, 0, "A", "Trash");
-			else if (under && (under->id != ui->held.id || under->stack >= item_max_stack(under->id))) H(CUI_BTN_A, 0, 0, "A", "Swap");
-			else H(CUI_BTN_A, 0, 0, "A", "Place");
+			if (h->area == A_TRASH) H(a, 0, 0, "A", "Trash");
+			else if (under && (under->id != ui->held.id || under->stack >= item_max_stack(under->id))) H(a, 0, 0, "A", "Swap");
+			else H(a, 0, 0, "A", "Place");
 		}
-	} else if (h) H(CUI_BTN_A, 0, 0, "A", "Select");
+	} else if (h) H(a, 0, 0, "A", "Select");
 	if (held) H(two, 0, 0, two_s, "Drop");
 #undef H
 	ui_draw_hints(k, n, cox(ui), coy() + CH * CK + 12);

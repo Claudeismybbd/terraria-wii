@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include "worldgen.h"
+#include "world.h"
 #include "worldgen_gen.h"
 #include "worldgen_tables.h"
 #include "items.h"
@@ -330,21 +331,19 @@ int worldgen_generate_mode(int width, int height, int seed, int mode, wg_status_
 }
 
 // ---------------- writing the .wld (WorldGen.saveWorld) ----------------
-static void wr_u8(FILE *f, int v) { fputc(v & 255, f); }
-static void wr_i16(FILE *f, int v) { wr_u8(f, v); wr_u8(f, v >> 8); }
-static void wr_i32(FILE *f, int v) { wr_i16(f, v); wr_i16(f, v >> 16); }
-static void wr_f32(FILE *f, float v) { uint32_t u; memcpy(&u, &v, 4); wr_i32(f, (int)u); }
-static void wr_f64(FILE *f, double v) { uint64_t u; memcpy(&u, &v, 8); wr_i32(f, (int)u); wr_i32(f, (int)(u >> 32)); }
-static void wr_str(FILE *f, const char *s) {            // BinaryWriter.Write(string): 7-bit length, UTF-8
+static void wr_i16(Writer *f, int v) { wr_u8(f, (uint8_t)v); wr_u8(f, (uint8_t)(v >> 8)); }
+static void wr_f32(Writer *f, float v) { uint32_t u; memcpy(&u, &v, 4); wr_i32(f, (int)u); }
+static void wr_f64(Writer *f, double v) { uint64_t u; memcpy(&u, &v, 8); wr_i32(f, (int)u); wr_i32(f, (int)(u >> 32)); }
+static void wr_str(Writer *f, const char *s) {          // BinaryWriter.Write(string): 7-bit length, UTF-8
 	unsigned n = (unsigned)strlen(s);
-	while (n >= 0x80) { wr_u8(f, (int)(n | 0x80)); n >>= 7; }
-	wr_u8(f, (int)n);
-	fwrite(s, 1, strlen(s), f);
+	while (n >= 0x80) { wr_u8(f, (uint8_t)(n | 0x80)); n >>= 7; }
+	wr_u8(f, (uint8_t)n);
+	wr_bytes(f, (const uint8_t *)s, (long)strlen(s));
 }
 
 int worldgen_save(const char *path, const char *name, wg_status_fn status) {
-	FILE *f = fopen(path, "wb");
-	if (!f) return 0;
+	Writer out, *f = &out;
+	if (!wr_open(f, path)) return 0;
 	wr_i32(f, 22);                                       // Main.curRelease for 1.0.6.1
 	wr_str(f, name);
 	wr_i32(f, wgg_Main_worldID);
@@ -421,9 +420,7 @@ int worldgen_save(const char *path, const char *name, wg_status_fn status) {
 	wr_u8(f, 1);                                         // validation: true, name, ID
 	wr_str(f, name);
 	wr_i32(f, wgg_Main_worldID);
-	int ok = !ferror(f);
-	if (fclose(f)) ok = 0;
-	return ok;
+	return wr_close(f);
 }
 
 void worldgen_free(void) { wg_tiles_free(); }

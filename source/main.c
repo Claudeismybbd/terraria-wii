@@ -11,6 +11,7 @@
 //   Open chests and doors, take one item in the inventory:  C on the Nunchuk, Up on the
 //   Wii Remote (GC: X)
 //   Pause menu (save, free camera, quit, change time)   HOME  (GC: Start)
+//   A Classic Controller works like the GameCube one: + is Start, - is Z, ZR also uses the item, ZL also jumps
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@
 #include <unistd.h>
 
 #include "world.h"
+#include "sdfast.h"
 #include "colors.h"
 #include "render_gx.h"
 #include "player.h"
@@ -247,12 +249,49 @@ static void mem_report(char *out, size_t cap) {
 	         (unsigned)(a1 / 1024), (unsigned)(a2 / 1024), (unsigned)(mi.fordblks / 1024));
 }
 
+// The Classic Controller works like the GameCube one, which has the same places for most things.
+// + is Start and - is Select (zoom); ZR uses the item and ZL jumps, so both thumbs can stay on the
+// sticks. In the console menu ZL / ZR change the menu.
+static int classic_used;
+static void classic_stick(const joystick_t *j, int *x, int *y) {
+	float m = j->mag > 1 ? 1 : j->mag, a = j->ang * 3.14159265f / 180.0f;      // 0 = up, 90 = right
+	if (!(m > 0.2f)) return;
+	*x = (int)(sinf(a) * m * 90);
+	*y = (int)(cosf(a) * m * 90);
+}
+static void classic_as_gc(const classic_ctrl_t *c, u32 *w, u32 *g, u32 *k, int *sx, int *sy, int *csx, int *csy) {
+	static const struct { u32 from, to; } same[] = {
+		{ WPAD_CLASSIC_BUTTON_A, PAD_BUTTON_A }, { WPAD_CLASSIC_BUTTON_B, PAD_BUTTON_B },
+		{ WPAD_CLASSIC_BUTTON_X, PAD_BUTTON_X }, { WPAD_CLASSIC_BUTTON_Y, PAD_BUTTON_Y },
+		{ WPAD_CLASSIC_BUTTON_FULL_L, PAD_TRIGGER_L }, { WPAD_CLASSIC_BUTTON_FULL_R, PAD_TRIGGER_R },
+		{ WPAD_CLASSIC_BUTTON_UP, PAD_BUTTON_UP }, { WPAD_CLASSIC_BUTTON_DOWN, PAD_BUTTON_DOWN },
+		{ WPAD_CLASSIC_BUTTON_LEFT, PAD_BUTTON_LEFT }, { WPAD_CLASSIC_BUTTON_RIGHT, PAD_BUTTON_RIGHT },
+		{ WPAD_CLASSIC_BUTTON_PLUS, PAD_BUTTON_START } };
+	u32 b = *w & 0xFFFF0000;                      // (the same bits as the Nunchuk's buttons)
+	*w &= 0xFFFF;
+	int x = *sx, y = *sy, cx = *csx, cy = *csy;
+	classic_stick(&c->ljs, sx, sy);
+	classic_stick(&c->rjs, csx, csy);
+	classic_used = b || x != *sx || y != *sy || cx != *csx || cy != *csy;
+	for (size_t i = 0; i < sizeof same / sizeof *same; i++) if (b & same[i].from) *g |= same[i].to;
+	if (b & WPAD_CLASSIC_BUTTON_HOME) *k |= K_HOME;
+	if (input_menu) {
+		if (b & WPAD_CLASSIC_BUTTON_ZL) *k |= K_MINUS;
+		if (b & WPAD_CLASSIC_BUTTON_ZR) *k |= K_PLUS;
+	} else {
+		if (b & WPAD_CLASSIC_BUTTON_ZL) *k |= K_A;
+		if (b & WPAD_CLASSIC_BUTTON_ZR) *k |= K_B;
+		if (b & WPAD_CLASSIC_BUTTON_MINUS) *g |= PAD_TRIGGER_Z;
+	}
+}
+
 static void input_scan(void) {
+	classic_used = 0;
 	if (quit_request) shutdown_now(quit_request == 2);
 	WPAD_ScanPads();
 	PAD_ScanPads();
 	u32 w = WPAD_ButtonsHeld(0), g = PAD_ButtonsHeld(0);
-	s8 sx = PAD_StickX(0), sy = PAD_StickY(0);
+	int sx = PAD_StickX(0), sy = PAD_StickY(0), csx = PAD_SubStickX(0), csy = PAD_SubStickY(0);
 	// Nunchuk stick, if one is plugged in
 	float nx = 0, ny = 0;
 	WPADData *wd = WPAD_Data(0);
@@ -262,6 +301,7 @@ static void input_scan(void) {
 		ny = cosf(a);
 	}
 	u32 k = 0;
+	if (wd && wd->exp.type == WPAD_EXP_CLASSIC) classic_as_gc(&wd->exp.classic, &w, &g, &k, &sx, &sy, &csx, &csy);
 	if ((w & WPAD_BUTTON_UP)    || (g & PAD_BUTTON_UP)    || sy >  40 || ny >  0.5f) k |= K_UP;
 	if ((w & WPAD_BUTTON_DOWN)  || (g & PAD_BUTTON_DOWN)  || sy < -40 || ny < -0.5f) k |= K_DOWN;
 	if ((w & WPAD_BUTTON_LEFT)  || (g & PAD_BUTTON_LEFT)  || sx < -40 || nx < -0.5f) k |= K_LEFT;
@@ -278,9 +318,10 @@ static void input_scan(void) {
 		g &= ~(PAD_TRIGGER_L | PAD_TRIGGER_R | PAD_TRIGGER_Z | PAD_BUTTON_X);
 	}
 	if (g & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_X | PAD_BUTTON_Y | PAD_TRIGGER_L | PAD_TRIGGER_R | PAD_TRIGGER_Z |
-	         PAD_BUTTON_UP | PAD_BUTTON_DOWN | PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT)) ui_gc_labels = 1;   // button hints follow
+	         PAD_BUTTON_UP | PAD_BUTTON_DOWN | PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT)) ui_pad = PAD_GC;   // button hints follow
 	if (w & (WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2 | WPAD_BUTTON_PLUS | WPAD_BUTTON_MINUS |
-	         WPAD_BUTTON_UP | WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT | WPAD_BUTTON_RIGHT)) ui_gc_labels = 0;  // the last pad used
+	         WPAD_BUTTON_UP | WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT | WPAD_BUTTON_RIGHT)) ui_pad = PAD_WII;  // the last pad used
+	if (classic_used) ui_pad = PAD_CLASSIC;
 	if ((w & WPAD_BUTTON_PLUS)  || (g & PAD_TRIGGER_R))    k |= K_PLUS;
 	if ((w & WPAD_BUTTON_MINUS) || (g & PAD_TRIGGER_L))    k |= K_MINUS;
 	if (w & WPAD_NUNCHUK_BUTTON_Z) k |= input_menu ? K_Z : (K_A | K_Z);   // Nunchuk Z also jumps
@@ -293,14 +334,13 @@ static void input_scan(void) {
 	keys_down = k & ~keys_held;
 	keys_held = k;
 	// pointer: Wii Remote infrared, or the GameCube C-stick moving a cursor
-	s8 csx = PAD_SubStickX(0), csy = PAD_SubStickY(0);
 	cstick_x = (csx > 15 || csx < -15) ? csx / 90.0f : 0;
 	cstick_y = (csy > 15 || csy < -15) ? csy / 90.0f : 0;
 	if (cstick_x > 1) cstick_x = 1; if (cstick_x < -1) cstick_x = -1;
 	if (cstick_y > 1) cstick_y = 1; if (cstick_y < -1) cstick_y = -1;
 	lstick_x = (sx > 15 || sx < -15) ? sx / 90.0f : nx * (wd && wd->exp.type == WPAD_EXP_NUNCHUK ? wd->exp.nunchuk.js.mag : 0);
 	lstick_y = (sy > 15 || sy < -15) ? sy / 90.0f : ny * (wd && wd->exp.type == WPAD_EXP_NUNCHUK ? wd->exp.nunchuk.js.mag : 0);
-	ir_ok = wd && wd->ir.valid;
+	ir_ok = wd && wd->ir.valid && ui_pad != PAD_CLASSIC;   // (the Wii Remote just hangs there then)
 	if (ir_ok) {
 		cursor_x = wd->ir.x;
 		cursor_y = wd->ir.y;
@@ -411,7 +451,17 @@ static int list_menu(const char *title, const char *const *items, int count,
 }
 
 static const char *loading_name;
+// Every new picture makes the work wait for the TV, so loading and saving only show a few a second
+static int progress_due(int pct) {
+	static u32 last;
+	u32 now = gettick();
+	if (pct > 0 && ticks_to_millisecs(now - last) < 200) return 0;
+	last = now;
+	return 1;
+}
+
 static void loading_progress(int pct) {
+	if (!progress_due(pct)) return;
 	draw_header();
 	textf(40, 80, 255, "Loading %s", loading_name);
 	fill_rect(40, 120, scr_w - 80, 20, 0x303840);
@@ -560,6 +610,7 @@ static int boss_menu(World *w, Player *p, char *msg, int n) {
 
 static const char *saving_name;
 static void saving_progress(int pct) {
+	if (!progress_due(pct)) return;
 	if (gx_menu_loaded()) {
 		static char t[64];
 		snprintf(t, sizeof t, "Saving world data: %d%%", pct);
@@ -723,34 +774,35 @@ static int cpu_icon(int id, int x, int y) {
 // What the buttons do right now, with the Wii U edition's button icons
 static void game_hints(const InvUI *ui, const Player *p, int free_cam) {
 	UIHint k[8];
-	int n = 0, gc = ui_gc_labels;
+	int n = 0;
 	if (ui->talk >= 0) return;                     // the chat box shows its own buttons
 	if (ui->open && ui_console) return;            // so does the console inventory
 #define H(i0, i1, a, t) do { k[n] = (UIHint){ { i0, i1, 0 }, a, t }; n++; } while (0)
-	int use = gc ? CUI_BTN_B : CUI_BTN_BTRIG;
+	int use = BY_PAD(CUI_BTN_BTRIG, CUI_GC_B, CUI_BTN_B), a = BY_PAD(CUI_BTN_A, CUI_GC_A, CUI_BTN_A);
 	if (free_cam) {
-		H(gc ? CUI_BTN_LSTICK : CUI_BTN_DPAD, 0, gc ? "Stick" : "D-pad", "Move");
+		H(BY_PAD(CUI_BTN_DPAD, CUI_GC_STICK, CUI_BTN_LSTICK), 0, BY_PAD("D-pad", "Stick", "Stick"), "Move");
 		H(use, 0, "B", "Fast");
-		H(CUI_BTN_A, 0, "A", "Put player here");
+		H(a, 0, "A", "Put player here");
 	} else if (ui->open) {
 		H(use, 0, "B", "Take / Place / Craft");
-		H(gc ? CUI_BTN_X : CUI_BTN_C, 0, gc ? "X" : "C", "Take One");
-		H(gc ? CUI_BTN_Y : CUI_BTN_ONE, 0, gc ? "Y" : "1", "Close");
+		H(BY_PAD(CUI_BTN_C, CUI_GC_X, CUI_BTN_X), 0, BY_PAD("C", "X", "X"), "Take One");
+		H(BY_PAD(CUI_BTN_ONE, CUI_GC_Y, CUI_BTN_Y), 0, BY_PAD("1", "Y", "Y"), "Close");
 	} else if (!p->dead) {
-		H(use, 0, "B", "Use");
-		H(CUI_BTN_A, 0, "A", "Jump");
-		H(gc ? CUI_BTN_LWIDE : CUI_BTN_MINUS, gc ? CUI_BTN_RWIDE : CUI_BTN_PLUS, gc ? "L R" : "- +", "Item");
-		H(gc ? CUI_BTN_Y : CUI_BTN_ONE, 0, gc ? "Y" : "1", "Inventory");
-		H(gc ? CUI_BTN_X : CUI_BTN_C, 0, gc ? "X" : "C", "Open");
-		H(gc ? CUI_BTN_Z : CUI_BTN_TWO, 0, gc ? "Z" : "2", "Zoom");
+		if (ui_pad == PAD_CLASSIC) H(CUI_BTN_ZR, 0, "ZR", "Use");
+		else H(use, 0, "B", "Use");
+		H(a, 0, "A", "Jump");
+		H(BY_PAD(CUI_BTN_MINUS, CUI_GC_L, CUI_BTN_LWIDE), BY_PAD(CUI_BTN_PLUS, CUI_GC_R, CUI_BTN_RWIDE), BY_PAD("- +", "L R", "L R"), "Item");
+		H(BY_PAD(CUI_BTN_ONE, CUI_GC_Y, CUI_BTN_Y), 0, BY_PAD("1", "Y", "Y"), "Inventory");
+		H(BY_PAD(CUI_BTN_C, CUI_GC_X, CUI_BTN_X), 0, BY_PAD("C", "X", "X"), "Open");
+		H(BY_PAD(CUI_BTN_TWO, CUI_GC_Z, CUI_BTN_MINUS), 0, BY_PAD("2", "Z", "-"), "Zoom");
 	}
-	if (!ui->open) H(gc ? 0 : CUI_BTN_HOME, 0, gc ? "Start" : "HOME", "Menu");   // (the Wii U font has no Start button)
+	if (!ui->open) H(BY_PAD(CUI_BTN_HOME, CUI_GC_START, CUI_BTN_PLUS), 0, BY_PAD("HOME", "Start", "+"), "Menu");
 #undef H
-	int y = scr_h - 30 - EDGE, icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
+	int y = scr_h - 30 - EDGE;
 	if (use_gx) { ui_draw_hints(k, n, 16, y); return; }
 	int x = 16;
 	for (int i = 0; i < n; i++) {
-		if (icons && k[i].icon[0]) for (int j = 0; j < 3 && k[i].icon[j]; j++) x += cpu_icon(k[i].icon[j], x, y) + 1;
+		if (k[i].icon[0] && gx_texture_size(TEX_UI, k[i].icon[0], &(int){0}, &(int){0})) for (int j = 0; j < 3 && k[i].icon[j]; j++) x += cpu_icon(k[i].icon[j], x, y) + 1;
 		else { outlined_text(x, y + 2, k[i].alt); x += (int)strlen(k[i].alt) * 8; }
 		x += 4;
 		outlined_text(x, y + 2, k[i].text);
@@ -1530,7 +1582,7 @@ static void menu_input(MenuInput *in) {
 		if (cursor_y > scr_h - 1) cursor_y = scr_h - 1;
 	} else if (keys_down & (K_UP | K_DOWN)) stick_used = 0;
 	in->pointer = ir_ok || (stick_cursor && stick_used);
-	in->autofocus = !in->pointer && (ui_gc_labels || !ir_seen);   // (not when a Wii Remote points off the screen for a moment)
+	in->autofocus = !in->pointer && (ui_pad != PAD_WII || !ir_seen);   // (not when a Wii Remote points off the screen for a moment)
 	in->mx = cursor_x * 800.0f / scr_w;
 	in->my = cursor_y * 600.0f / scr_h;
 	if (!in->pointer && last_mx < 0) { last_mx = in->mx; last_my = in->my; }
@@ -1671,6 +1723,7 @@ static int text_entry(const char *title, char *text, int cap) {
 }
 
 static void pc_loading_progress(int pct) {
+	if (!progress_due(pct)) return;
 	snprintf(status_text, sizeof status_text, "Loading world data: %d%%", pct);
 	status_frame(status_text);
 }
@@ -1726,7 +1779,7 @@ static void list_entries(MenuPage *pg, int total, int first_y_item, int is_world
 // under a long list: which part of it shows, and the buttons that turn the pages
 static void list_more(MenuPage *pg, int total, int item) {
 	if (total <= 5) return;
-	snprintf(pg->buf[item], sizeof pg->buf[item], "%s: more   (%d-%d of %d)", ui_gc_labels ? "L / R" : "- / +", list_off + 1,
+	snprintf(pg->buf[item], sizeof pg->buf[item], "%s: more   (%d-%d of %d)", BY_PAD("- / +", "L / R", "L / R"), list_off + 1,
 	         list_off + 5 < total ? list_off + 5 : total, total);
 	pg->text[item] = pg->buf[item];
 	pg->label[item] = 1;
@@ -2234,7 +2287,7 @@ static int game_main(int argc, char **argv) {
 	edit_stack = (u8 *)memalign(32, EDIT_STACK);
 	PAD_Init();
 
-	if (!fatInitDefault()) {
+	if (!sd_mount()) {
 		for (;;) {
 			input_scan();
 			if (keys_down & K_HOME) exit(0);
@@ -2247,6 +2300,7 @@ static int game_main(int argc, char **argv) {
 	move_old_folder("sd:");
 	move_old_folder("usb:");
 	static const char *sound_dirs[] = { "sd:" APP, "usb:" APP, "sd:/apps/TerraView", "sd:/TerraView", "usb:/apps/TerraView", "usb:/TerraView" };
+	sd_fast_begin(0);                          // the pictures and sounds: some 25 MB
 	sound_init(sound_dirs, 6);
 	find_files(&worlds, ".wld", world_dirs, sizeof world_dirs / sizeof *world_dirs);
 	static const char *pak_paths[] = { "sd:" APP "/terraview.pak", "usb:" APP "/terraview.pak", "sd:/apps/TerraView/terraview.pak", "sd:/TerraView/terraview.pak",
@@ -2266,6 +2320,7 @@ static int game_main(int argc, char **argv) {
 	                                    "usb:/apps/TerraView/menu.pak", "usb:/TerraView/menu.pak" };
 	for (size_t i = 0; i < sizeof menu_paths / sizeof *menu_paths && !gx_load_menu_pack(menu_paths[i]); i++) {}
 	if (!gx_menu_loaded()) gx_load_menu_pack(NULL);   // not on the card: the built-in copy
+	sd_fast_end();
 	if (gx_menu_loaded()) pc_menus();
 	load_settings();
 

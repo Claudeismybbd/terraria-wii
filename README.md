@@ -53,7 +53,7 @@ Optional extras:
 | Option | What it adds |
 |---|---|
 | `--console "folder"` | The console edition's look: inventory, crafting menus, font and cursor. The folder must contain the TerrariaOGC (Xbox 360) decompilation and the 360 version's Content. The folder with `TerrariaOGC.exe` works too, if it's still inside the full TerrariaOGC project: the `.cs` files are looked for in the folders around it. Setup searches for `_sheetSprites.cs`, `FontSmall.cs`, `Recipe.cs`, `_sheetsprites.tga`, `cursor.tga`, `small.dds` and `small2.dds`. You can switch between the two looks in the pause menu. |
-| `--wiiu-font "file.tga"` | Controller button icons, cut from the Wii U edition's bold font texture (a Cemu texture dump). Needs `--console`. |
+| `--wiiu-font "file.tga"` | The Wii U edition's own button icons instead of the included ones, cut from the Wii U edition's bold font texture (a Cemu texture dump). Needs `--console`. |
 | `--zapinator "Item_126.xnb"` | The picture for the test Zapinator, from Terraria 1.0.0.0's `Content/Images`. |
 | `--no-music` | Skip the music. |
 | `--build` | Also run `make` and copy the result into `sd/apps/TerrariaWii/boot.dol`. Needs devkitPPC in this shell. |
@@ -83,7 +83,8 @@ Phone worlds: run `python3 tools/mobile/mobile2wld.py in.world out.wld`. The pho
   - + and −: change hotbar slot. 1: inventory. 2: zoom.
   - Nunchuk C or D-pad Up: open chests and doors, talk to NPCs.
   - HOME: pause menu.
-- **GameCube controller:** works too, with B, A, R/L, Y, Z, X and Start. The C-stick moves the pointer.
+- **GameCube controller:** B: use item. A: jump. L and R: hotbar slot. Y: inventory. X: open, talk. Z: zoom. Start: pause menu. The C-stick aims.
+- **Classic Controller (and Pro):** ZR or B: use item. A or ZL: jump. L and R: hotbar slot. Y: inventory. X: open, talk. − (Select): zoom. + (Start) or HOME: pause menu. The right stick aims.
 - **Talking to an NPC:** A picks their option (Shop, Help, Heal...). B closes.
 
 ### Settings worth knowing
@@ -103,6 +104,7 @@ Phone worlds: run `python3 tools/mobile/mobile2wld.py in.world out.wld`. The pho
 
 - Terraria is made by Re-Logic. Terraria Wii is a fan project, not affiliated with or endorsed by Re-Logic.
 - Terraria, its name, logo, art, music and sounds are by [Re-Logic](https://re-logic.com) and belong to them. This is an unofficial fan project, not affiliated with or endorsed by Re-Logic. None of their files are included: setup reads your own copy, and the pictures in the installer's window come from it too. If you like this, buy [Terraria](https://terraria.org).
+- The controller button icons are from [Input Prompts](https://kenney.nl/assets/input-prompts) by Kenney (public domain, CC0).
 - The installer's icon is from [Twemoji](https://github.com/jdecked/twemoji) (CC BY 4.0) and its fonts are [Jersey 10 and 15](https://github.com/scfried/soft-type-jersey) (OFL).
 - The optional console look comes from [TerrariaOGC](https://github.com/PPrism/TerrariaOGC) by PPrism, a decompilation of the Xbox 360 / PS3 version. None of its files are included here; setup reads your own copy.
 - Built with devkitPro, libogc and libfat.
