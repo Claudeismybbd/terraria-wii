@@ -682,6 +682,14 @@ int npc_shop(int type, Slot out[CHEST_ITEMS]) {
 	return n;
 }
 
+int npc_count_things(void) {                  // how much is moving (for Dev options)
+	int n = 0;
+	for (int i = 0; i < NPC_COUNT; i++) n += g_npc[i].active != 0;
+	for (int i = 0; i < PROJ_COUNT; i++) n += g_proj[i].active != 0;
+	for (int i = 0; i < MAX_DUST; i++) n += g_dust[i].active != 0;
+	return n;
+}
+
 int npc_boss_alive(int type) {
 	for (int i = 0; i < NPC_COUNT; i++)
 		if (g_npc[i].active && (g_npc[i].type == type || (type == 13 && (g_npc[i].type == 14 || g_npc[i].type == 15)) ||

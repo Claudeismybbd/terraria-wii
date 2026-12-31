@@ -53,4 +53,5 @@ void npc_set_screen(float x, float y, int w, int h);
 // flowing liquid
 extern int npc_liquid_changed;                       // liquid moved on screen: redraw it
 void npc_set_view(int x0, int y0, int x1, int y1);   // tiles on screen
+int npc_count_things(void);
 #endif

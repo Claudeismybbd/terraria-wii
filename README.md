@@ -2,7 +2,7 @@
 
 A vibecoded version of Terraria 1.0.6.1 for the Wii (work in progress).
 
-In the code and on the SD card it's still called TerraView (`apps/TerraView`), so existing saves keep working.
+In the code it's still called TerraView. On the SD card its folder is `apps/TerrariaWii`. If you have the older `apps/TerraView`, the game renames it when it starts, and your saves stay in it.
 
 Play your PC worlds and characters on a Wii or in Dolphin. You can make new worlds with the game's own world generator, mine, build, craft, fight, use town NPCs and their shops, and save. You can also play worlds from the old phone version after converting them.
 
@@ -14,7 +14,9 @@ Play your PC worlds and characters on a Wii or in Dolphin. You can make new worl
 2. Choose your Terraria 1.0.6.1 folder, and your SD card (or Dolphin's SD card folder).
 3. Wait a few minutes. Everything it needs is built in. Worlds, characters and settings already there are kept.
 
-Just for fun: put a `pickaxe.png` next to the installer and the Demolitionist digs with that instead.
+To fill in the "Install to" box for you, the installer checks for an SD card with an `apps` folder and reads the SD folder setting in Dolphin's `Dolphin.ini`. You can change the box to anything. Apart from that it only reads the folders you choose.
+
+Just for fun: put a `pickaxe.png` of your own next to the installer, and the Demolitionist digs with it.
 
 The installer has nothing from Terraria in it: it does the steps below for you, using your copy. The rest of this page is for Linux, macOS, or doing it by hand. (`installer/` shows how it's put together.)
 
@@ -44,17 +46,17 @@ python3 setup.py --terraria "path/to/Terraria"
 Setup takes a couple of minutes. It makes:
 
 - `source/*_gen.c`, `source/*_gen.h` and `source/worldgen_tables.c`: the game's code converted to C (block shapes, the world generator, NPCs, items, recipes)
-- `sd/apps/TerraView/`: `terraview.pak`, `armor.pak`, `menu.pak`, `sounds.pak` and `music/`
+- `sd/apps/TerrariaWii/`: `terraview.pak`, `armor.pak`, `menu.pak`, `sounds.pak` and `music/`
 
 Optional extras:
 
 | Option | What it adds |
 |---|---|
-| `--console "folder"` | The console edition's look: inventory, crafting menus, font and cursor. The folder must contain the TerrariaOGC (Xbox 360) decompilation and the 360 version's Content. Setup searches it for `_sheetSprites.cs`, `FontSmall.cs`, `Recipe.cs`, `_sheetsprites.tga`, `cursor.tga`, `small.dds` and `small2.dds`. You can switch between the two looks in the pause menu. |
+| `--console "folder"` | The console edition's look: inventory, crafting menus, font and cursor. The folder must contain the TerrariaOGC (Xbox 360) decompilation and the 360 version's Content. The folder with `TerrariaOGC.exe` works too, if it's still inside the full TerrariaOGC project: the `.cs` files are looked for in the folders around it. Setup searches for `_sheetSprites.cs`, `FontSmall.cs`, `Recipe.cs`, `_sheetsprites.tga`, `cursor.tga`, `small.dds` and `small2.dds`. You can switch between the two looks in the pause menu. |
 | `--wiiu-font "file.tga"` | Controller button icons, cut from the Wii U edition's bold font texture (a Cemu texture dump). Needs `--console`. |
 | `--zapinator "Item_126.xnb"` | The picture for the test Zapinator, from Terraria 1.0.0.0's `Content/Images`. |
 | `--no-music` | Skip the music. |
-| `--build` | Also run `make` and copy the result into `sd/apps/TerraView/boot.dol`. Needs devkitPPC in this shell. |
+| `--build` | Also run `make` and copy the result into `sd/apps/TerrariaWii/boot.dol`. Needs devkitPPC in this shell. |
 
 ## Building
 
@@ -63,14 +65,14 @@ Once setup has run:
 - **Linux and macOS:** run `make` in this folder, with `DEVKITPPC` set. Or run setup with `--build`.
 - **Windows:** open the **devkitPro MSYS2** shell (from the Start menu, installed with devkitPro). Go to this folder, for example `cd /c/Users/you/TerraView`, and run `make`.
 
-You get `TerraView.dol`. Copy it into `sd/apps/TerraView/` as `boot.dol`.
+You get `TerraView.dol`. Copy it into `sd/apps/TerrariaWii/` as `boot.dol`.
 
 ## Playing
 
-- **Wii:** copy `sd/apps/TerraView` to `apps/TerraView` on your SD card, then launch it from the Homebrew Channel.
-- **Dolphin:** either drag `TerraView.dol` into Dolphin, or put the files in Dolphin's SD card folder (Config → Wii → SD Card) under `apps/TerraView`.
+- **Wii:** copy `sd/apps/TerrariaWii` to `apps/TerrariaWii` on your SD card, then launch it from the Homebrew Channel.
+- **Dolphin:** either drag `TerraView.dol` into Dolphin, or put the files in Dolphin's SD card folder (Config → Wii → SD Card) under `apps/TerrariaWii`.
 
-Your PC worlds (`.wld`) go in `apps/TerraView/worlds/` and characters (`.plr`) in `apps/TerraView/players/`. You can also make new ones in the game.
+Your PC worlds (`.wld`) go in `apps/TerrariaWii/worlds/` and characters (`.plr`) in `apps/TerrariaWii/players/`. You can also make new ones in the game.
 
 Phone worlds: run `python3 tools/mobile/mobile2wld.py in.world out.wld`. The phone version has newer blocks and items, which are changed to their closest 1.0.6.1 equivalents.
 

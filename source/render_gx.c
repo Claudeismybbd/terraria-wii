@@ -10,6 +10,7 @@
 #include <malloc.h>
 #include "world.h"
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
 
 #include "items.h"
 #include "drops.h"
@@ -59,6 +60,14 @@ static u16 white_pixels[16] ATTRIBUTE_ALIGN(32);
 #define MARKS_AHEAD ((FIFO_SIZE - 96 * 1024) / MARK_EVERY)
 static u32 queued;
 static u16 mark;
+unsigned perf_time[PERF_COUNT];
+void perf_mark(int part) {
+	static u32 last;
+	u32 now = gettick();
+	perf_time[part] += now - last;
+	last = now;
+}
+
 static void begin_quads(int vertices) {
 	queued += vertices * 20 + 200;               // 20 bytes a vertex, plus texture and state changes
 	while (queued >= MARK_EVERY) {
@@ -410,6 +419,23 @@ static inline void quad(f32 x, f32 y, f32 w, f32 h, u32 rgba,
 	GX_Position2f32(x, y + h);     GX_Color4u8(r, g, b, a); GX_TexCoord2f32(s0, t1);
 }
 
+// Part of a sheet (in its pixels). The part is cut a hair smaller than it is: a real Wii rounds
+// differently from Dolphin right at the edge, and would take the pink line between the frames.
+static inline void sheet_quad(const Tex *t, f32 x, f32 y, f32 w, f32 h, u32 rgba, f32 sx, f32 sy, f32 sw, f32 sh, int flip) {
+	f32 ex = w > 0 ? sw / w * 0.125f : 0, ey = h > 0 ? sh / h * 0.125f : 0;    // 1/8 of a screen pixel,
+	if (ex < 0.1f) ex = 0.1f;                                                  // at least 1/10 of a picture pixel
+	if (ey < 0.1f) ey = 0.1f;
+	if (ex > sw * 0.25f) ex = sw * 0.25f;
+	if (ey > sh * 0.25f) ey = sh * 0.25f;
+#ifdef NO_INSET
+	ex = ey = 0;
+#endif
+	f32 s0 = (sx + ex) / t->pw, s1 = (sx + sw - ex) / t->pw;
+	f32 t0 = (sy + ey) / t->ph, t1 = (sy + sh - ey) / t->ph;
+	if (flip) quad(x, y, w, h, rgba, s1, t0, s0, t1);
+	else quad(x, y, w, h, rgba, s0, t0, s1, t1);
+}
+
 static inline u32 rgb_a(u32 rgb, u8 a) { return (rgb << 8) | a; }
 
 // ---- per-frame state ----
@@ -494,8 +520,7 @@ static void draw_list(const SpriteList *l, f32 ox, f32 oy, f32 scale) {
 				}
 			}
 			if (t) {
-				quad(x, y, w, h, col, (f32)sp->sx / t->pw, (f32)sp->sy / t->ph,
-				     (f32)(sp->sx + sp->sw) / t->pw, (f32)(sp->sy + sp->sh) / t->ph);
+				sheet_quad(t, x, y, w, h, col, sp->sx, sp->sy, sp->sw, sp->sh, 0);
 			} else {
 				u32 a = sp->color & 255;
 				f32 qw = sp->kind == TEX_MISC && sp->id >= MISC_TREE_TOPS ? 0 : w;   // skip missing tree art
@@ -533,10 +558,18 @@ void gx_draw_world(World *w, long cam_x, long cam_y, int tile_px, void *fb) {
 	if (!fw.v) return;
 
 	light_margin = tile_px < 16 ? 12 : LIGHT_MARGIN;   // zoomed out: less of the off-screen light
+	perf_mark(PERF_SCENE);
 	light_compute(&lmap, w, x0, y0, x0 + tw, y0 + th);
+	perf_mark(PERF_LIGHT);
 
-	f32 ox = efb_w / 2.0f - cx * ts;    // screen x of tile 0
-	f32 oy = efb_h / 2.0f - cy * ts;
+	// screen position of tile 0, on whole pixels (it lands there anyway: a tile is a whole number of
+	// pixels wide), so that no tile edge falls right where the GPU looks, and rows are never doubled
+	f32 ox = floorf(efb_w / 2.0f - cx * ts + 0.5f);
+	f32 oy = floorf(efb_h / 2.0f - cy * ts + 0.5f);
+	if (out_half) oy = 2 * floorf((efb_h / 2.0f - cy * ts) / 2 + 0.5f);
+#ifdef EDGE_AT
+	ox += EDGE_AT; oy += EDGE_AT;      // (a test: tile edges right where the GPU looks)
+#endif
 	bound = NULL;
 	GX_SetNumChans(1);
 	GX_InvVtxCache();
@@ -582,6 +615,7 @@ void gx_draw_world(World *w, long cam_x, long cam_y, int tile_px, void *fb) {
 		scene_build_liquids(w, &fw, &liquid_list);
 		liquid_dirty = 0;
 	}
+	perf_mark(PERF_SCENE);
 	view_x0 = x0; view_y0 = y0; view_x1 = x0 + tw; view_y1 = y0 + th;
 	draw_list(&back_list, ox, oy, ts / 16.0f);
 	liq_ox = ox; liq_oy = oy; liq_ts = ts;
@@ -606,11 +640,9 @@ static void player_layer(const Tex *t, int frameY, f32 x, f32 y, f32 scale, int 
 	int col = f / 10, row = f % 10;
 	f32 sx = col * 40.0f, sy = row * 56.0f;
 	if (sx + 40 > t->w) return;
-	f32 s0 = sx / t->pw, s1 = (sx + 40) / t->pw, t0 = sy / t->ph, t1 = (sy + 56) / t->ph;
-	if (flip) { f32 tmp = s0; s0 = s1; s1 = tmp; }
 	bind(t);
 	begin_quads(4);
-	quad(x, y, 40 * scale, 56 * scale, color, s0, t0, s1, t1);
+	sheet_quad(t, x, y, 40 * scale, 56 * scale, color, sx, sy, 40, 56, flip);
 	GX_End();
 }
 
@@ -1074,7 +1106,9 @@ void gx_finish(void *fb) {
 	took_frame = 1;
 	if (out_half || gx_filter) post_process();
 	GX_CopyDisp(fb, GX_TRUE);
+	perf_mark(PERF_DRAW);
 	GX_DrawDone();
+	perf_mark(PERF_GPU);
 }
 
 // ---- UI helpers ----
@@ -1098,7 +1132,7 @@ void gx_draw_texture_part(int kind, int id, float sx, float sy, float sw, float 
 	if (!t || dw <= 0 || dh <= 0) return;
 	bind(t);
 	begin_quads(4);
-	quad(dx, dy, dw, dh, rgba, sx / t->pw, sy / t->ph, (sx + sw) / t->pw, (sy + sh) / t->ph);
+	sheet_quad(t, dx, dy, dw, dh, rgba, sx, sy, sw, sh, 0);
 	GX_End();
 }
 
@@ -1154,7 +1188,7 @@ static void draw_part(const Tex *t, int sx, int sy, int sw, int sh, f32 px, f32 
                       f32 rot, f32 scale, int flip, u32 rgba) {
 	f32 c = cosf(rot), sn = sinf(rot);
 	f32 xs[4] = { 0, (f32)sw, (f32)sw, 0 }, ys[4] = { 0, 0, (f32)sh, (f32)sh };
-	f32 u0 = (f32)sx / t->pw, u1 = (f32)(sx + sw) / t->pw, v0 = (f32)sy / t->ph, v1 = (f32)(sy + sh) / t->ph;
+	f32 u0 = (sx + 0.1f) / t->pw, u1 = (sx + sw - 0.1f) / t->pw, v0 = (sy + 0.1f) / t->ph, v1 = (sy + sh - 0.1f) / t->ph;
 	f32 us[4] = { u0, u1, u1, u0 }, vs[4] = { v0, v0, v1, v1 };
 	if (flip) { us[0] = us[3] = u1; us[1] = us[2] = u0; }
 	u8 r = rgba >> 24, g = rgba >> 16, b = rgba >> 8, a = rgba;

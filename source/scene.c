@@ -151,10 +151,25 @@ static void liquid(SpriteList *l, const World *w, int x, int y) {
 	put(l, TEX_MISC, lava ? MISC_LAVA : MISC_WATER, sx, sy, sw, sh, dx, dy, 0xFFFFFF00u | a);
 }
 
-static int cmp_tex(const void *a, const void *b) {
-	const Sprite *x = (const Sprite *)a, *y = (const Sprite *)b;
-	int kx = x->kind * 256 + x->id, ky = y->kind * 256 + y->id;
-	return kx - ky;
+// Put sprites with the same picture together (a counting sort: the order inside a group stays).
+static void group_by_texture(Sprite *s, int n) {
+	static Sprite *tmp;
+	static int cap;
+	static int at[16 * 256 + 1];
+	if (n < 2) return;
+	if (cap < n) {
+		free(tmp);
+		cap = n + 1024;
+		tmp = (Sprite *)malloc(cap * sizeof(Sprite));
+		if (!tmp) { cap = 0; return; }                // (drawn in more pieces, but the same)
+	}
+	memset(at, 0, sizeof at);
+#define KEY(q) ((((q).kind & 15) << 8 | ((q).id & 255)) + 1)
+	for (int i = 0; i < n; i++) at[KEY(s[i])]++;
+	for (int i = 1; i <= 16 * 256; i++) at[i] += at[i - 1];
+	for (int i = 0; i < n; i++) tmp[at[KEY(s[i]) - 1]++] = s[i];
+#undef KEY
+	memcpy(s, tmp, n * sizeof(Sprite));
 }
 
 void scene_build(const World *w, FrameWindow *fw, SpriteList *back, SpriteList *liquids) {
@@ -174,7 +189,7 @@ void scene_build(const World *w, FrameWindow *fw, SpriteList *back, SpriteList *
 				put(back, TEX_COLOR, v->wall, 0, 0, 16, 16, x * 16, y * 16, 0xFFFFFFFF);
 		}
 	int walls_end = back->count;
-	qsort(back->s, walls_end, sizeof(Sprite), cmp_tex);
+	group_by_texture(back->s, walls_end);
 	// blocks
 	for (int y = fw->y0; y < fw->y0 + fw->h; y++)
 		for (int x = fw->x0; x < fw->x0 + fw->w; x++) {
@@ -189,7 +204,7 @@ void scene_build(const World *w, FrameWindow *fw, SpriteList *back, SpriteList *
 			else
 				put(back, TEX_COLOR, 128 + v->type, 0, 0, 16, 16, x * 16, y * 16, 0xFFFFFFFF);
 		}
-	qsort(back->s + walls_end, back->count - walls_end, sizeof(Sprite), cmp_tex);
+	group_by_texture(back->s + walls_end, back->count - walls_end);
 	// tree tops, branches and mushroom caps on top of the blocks. A tree top reaches
 	// up to 6 tiles above its trunk tile, so look a few rows below the area too.
 	for (int y = fw->y0 - 1; y < fw->y0 + fw->h + 6 && y < w->height; y++)

@@ -21,6 +21,7 @@
 #include <ctype.h>
 #include <ogc/lwp_watchdog.h>
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
 #include <wiiuse/wpad.h>
 #include <fat.h>
 #include <unistd.h>
@@ -59,8 +60,11 @@ static GXRModeObj *rmode;
 static u32 *xfb[2];
 static int  cur_fb;
 static int  scr_w, scr_h;          // in pixels
+#define EDGE 16                    // TVs hide a strip like this along the bottom: no text there
 static u32 *fb;                    // buffer the CPU draws in this frame (2 pixels per u32)
 static u32 *gpu_fb;                // where the GPU puts its frames (the same, except in 240p)
+static volatile u32 retraces;               // how many times the TV has started a new picture
+static void on_retrace(u32 n) { (void)n; retraces++; }
 static int  crt240;                // 240p for CRT TVs (Settings: Picture)
 static GXRModeObj *base_mode;
 
@@ -112,8 +116,10 @@ static void video_init(void) {
 	cur_fb = 1;
 	video_next_buffer();
 	gx_init(rmode, xfb[0]);
+	VIDEO_SetPostRetraceCallback(on_retrace);
 }
 
+static unsigned frames_shown;
 static void video_present(void) {
 	if (!gx_took_frame() && crt240) {              // drawn by the CPU (the map): pairs of lines become one
 		int n = scr_w / 2;
@@ -127,6 +133,7 @@ static void video_present(void) {
 	VIDEO_SetNextFramebuffer(gpu_fb);
 	VIDEO_Flush();
 	VIDEO_WaitVSync();
+	frames_shown++;
 	cur_fb ^= 1;
 	video_next_buffer();
 }
@@ -332,14 +339,30 @@ static void find_files(FileList *list, const char *ext, const char *const *dirs,
 	}
 }
 
-static const char *world_dirs[] = { "sd:/apps/TerraView/worlds", "sd:/TerraView", "sd:/apps/TerraView",
+// The game's folder is apps/TerrariaWii. It was apps/TerraView up to 0.9's first builds: an old
+// folder is renamed at start (move_old_folder), and is still looked in if both are there.
+#define APP "/apps/TerrariaWii"
+#define OLD_APP "/apps/TerraView"
+static void move_old_folder(const char *dev) {
+	char from[64], to[64];
+	snprintf(from, sizeof from, "%s" OLD_APP, dev);
+	snprintf(to, sizeof to, "%s" APP, dev);
+	DIR *d = opendir(to);
+	if (d) { closedir(d); return; }
+	d = opendir(from);
+	if (!d) return;
+	closedir(d);
+	rename(from, to);
+}
+
+static const char *world_dirs[] = { "sd:" APP "/worlds", "sd:" APP, "usb:" APP "/worlds", "sd:/apps/TerraView/worlds", "sd:/TerraView", "sd:/apps/TerraView",
                                     "usb:/apps/TerraView/worlds", "usb:/TerraView" };
-static const char *player_dirs[] = { "sd:/apps/TerraView/players", "sd:/TerraView/players",
+static const char *player_dirs[] = { "sd:" APP "/players", "usb:" APP "/players", "sd:/apps/TerraView/players", "sd:/TerraView/players",
                                      "usb:/apps/TerraView/players", "usb:/TerraView/players" };
 
 static void draw_header(void) {
 	fill_rect(0, 0, scr_w, scr_h, 0x101820);
-	textf(40, 30, 255, "TerraView - Terraria 1.0.6.1 for Wii");
+	textf(40, 30, 255, "Terraria Wii - Terraria 1.0.6.1 for the Wii");
 }
 
 static size_t reserved_bytes;
@@ -723,7 +746,7 @@ static void game_hints(const InvUI *ui, const Player *p, int free_cam) {
 	}
 	if (!ui->open) H(gc ? 0 : CUI_BTN_HOME, 0, gc ? "Start" : "HOME", "Menu");   // (the Wii U font has no Start button)
 #undef H
-	int y = scr_h - 30, icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
+	int y = scr_h - 30 - EDGE, icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
 	if (use_gx) { ui_draw_hints(k, n, 16, y); return; }
 	int x = 16;
 	for (int i = 0; i < n; i++) {
@@ -733,6 +756,28 @@ static void game_hints(const InvUI *ui, const Player *p, int free_cam) {
 		outlined_text(x, y + 2, k[i].text);
 		x += (int)strlen(k[i].text) * 8 + 10;
 	}
+}
+
+// Dev options: how long the parts of a frame take on this machine (averages of the last second)
+static int perf_ticks;
+static void perf_lines(char *a, char *b, int cap) {
+	static u32 since, shown;
+	static char one[80], two[80];
+	u32 now = gettick(), t = ticks_to_millisecs(now - since);
+	if (t >= 1000) {
+		int n = frames_shown > shown ? (int)(frames_shown - shown) : 1, k = perf_ticks > 0 ? perf_ticks : 1;
+#define MS(p, by) (ticks_to_microsecs(perf_time[p]) / 1000.0 / (by))
+		if (t < 3000) {
+			snprintf(one, sizeof one, "%d pictures/s, speed %d%%, things: %d", (int)(n * 1000 / t), (int)(k * 100000 / 60 / t), npc_count_things());
+			snprintf(two, sizeof two, "ms: rules %.1f light %.1f scene %.1f draw %.1f gpu %.1f",
+			         MS(PERF_RULES, k), MS(PERF_LIGHT, n), MS(PERF_SCENE, n), MS(PERF_DRAW, n), MS(PERF_GPU, n));
+		}
+#undef MS
+		memset(perf_time, 0, sizeof perf_time);
+		perf_ticks = 0; shown = frames_shown; since = now;
+	}
+	snprintf(a, cap, "%s", one);
+	snprintf(b, cap, "%s", two);
 }
 
 static void play_world_inner(World *w, Player *p, const char *path) {
@@ -754,7 +799,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 	memset(combat_text, 0, sizeof combat_text);
 	memset(item_text, 0, sizeof item_text);
 	memset(chat_line, 0, sizeof chat_line);
-	if (no_effects) chat_new_text("No sound effects: sounds.pak is missing or damaged (apps/TerraView)", 255, 240, 20);
+	if (no_effects) chat_new_text("No sound effects: sounds.pak is missing or damaged (apps/TerrariaWii)", 255, 240, 20);
 	// camera = world tile at the screen centre, in 1/256 tiles
 	long cam_x = 0, cam_y = 0;
 	static const int zoom_cycle[] = { 7, 8, 6, 4, 2 };   // 16 px, 32 px, 8 px, map, far map
@@ -1052,6 +1097,22 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		}
 
 		use_gx = ppt >= TEXTURED_FROM && gx_textures_loaded();
+		perf_mark(PERF_RULES);
+		perf_ticks++;
+		// Too slow for 60 pictures a second here? Then some aren't drawn, and the game itself keeps
+		// its speed (XNA does the same on the PC).
+		{
+			static u32 last_retrace;
+			static int behind, skipped;
+			u32 now = retraces;
+			u32 went = now - last_retrace;
+			last_retrace = now;
+			behind = went > 5 ? 0 : behind + (int)went - 1;      // (a long stop was a menu or loading)
+			if (behind < 0) behind = 0;
+			if (behind > 3) behind = 3;
+			if (behind > 0 && skipped < 2) { skipped++; use_gx = 0; continue; }
+			skipped = 0;
+		}
 		if (use_gx) {
 			gx_draw_world(w, cam_x, cam_y, ppt / 256, gpu_fb);
 			gx_draw_npcs(cam_x, cam_y, ppt / 256);
@@ -1083,8 +1144,8 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 
 		// messages, then the button hints along the bottom
 		int message = 1;
-		if (note_time > 0) { note_time--; outlined_text(16, scr_h - 52, note); }
-		else if (npc_message_time > 0) outlined_text(16, scr_h - 52, npc_message);
+		if (note_time > 0) { note_time--; outlined_text(16, scr_h - 52 - EDGE, note); }
+		else if (npc_message_time > 0) outlined_text(16, scr_h - 52 - EDGE, npc_message);
 		else if (dev_options) {
 			int ptx = (int)((p->px + p->width / 2) / 16), pty = (int)((p->py + p->height) / 16);
 			char clock[16], where[80];
@@ -1092,13 +1153,17 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 			snprintf(where, sizeof where, "(%d, %d)  %s  %s", ptx, pty,
 			         pty < w->worldSurface ? "Surface" : pty < w->rockLayer ? "Underground" :
 			         pty < w->height - 204 ? "Caverns" : "Underworld", clock);
-			outlined_text(16, scr_h - 52, where);
+			outlined_text(16, scr_h - 52 - EDGE, where);
+			char one[80], two[80];
+			perf_lines(one, two, sizeof one);
+			outlined_text(16, scr_h - 88 - EDGE, one);
+			outlined_text(16, scr_h - 70 - EDGE, two);
 		} else message = 0;
 		// chat lines (Main.NewText) above them, newest at the bottom, like the game's
 		if (use_gx) for (int i = 0; i < CHAT_LINES; i++) {
 			if (chat_line[i].showTime <= 0) continue;
 			int a = chat_line[i].showTime > 60 ? 255 : chat_line[i].showTime * 4;   // fade the last second
-			gx_overlay_text_color(16, scr_h - (message ? 72 : 52) - i * 18, chat_line[i].text, (chat_line[i].color & 0xFFFFFF00) | (u32)a, 255);
+			gx_overlay_text_color(16, scr_h - (dev_options ? 108 : message ? 72 : 52) - EDGE - i * 18, chat_line[i].text, (chat_line[i].color & 0xFFFFFF00) | (u32)a, 255);
 		}
 		game_hints(&ui, p, free_cam);
 
@@ -1128,6 +1193,7 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 		if (use_gx) gx_finish(gpu_fb);
 		use_gx = 0;
 		video_present();
+		perf_mark(PERF_WAIT);
 	}
 }
 
@@ -1288,10 +1354,11 @@ static int run_world_gen(int sz, const char *name, char *path, size_t cap, char 
 	for (const char *c = name; *c && b < 40; c++)
 		base[b++] = (isalnum((unsigned char)*c) || *c == '-') ? *c : '_';
 	base[b] = 0;
-	mkdir("sd:/apps/TerraView/worlds", 0777);
+	mkdir("sd:" APP, 0777);
+	mkdir("sd:" APP "/worlds", 0777);
 	for (int k = 0; k < 100; k++) {
-		if (k) snprintf(gen.path, sizeof gen.path, "sd:/apps/TerraView/worlds/%s_%d.wld", base, k);
-		else snprintf(gen.path, sizeof gen.path, "sd:/apps/TerraView/worlds/%s.wld", base);
+		if (k) snprintf(gen.path, sizeof gen.path, "sd:" APP "/worlds/%s_%d.wld", base, k);
+		else snprintf(gen.path, sizeof gen.path, "sd:" APP "/worlds/%s.wld", base);
 		FILE *f = fopen(gen.path, "rb");
 		if (!f) break;
 		fclose(f);
@@ -1332,7 +1399,7 @@ static int run_world_gen(int sz, const char *name, char *path, size_t cap, char 
 	free(own_stack);
 	worldgen_set_scratch(NULL, 0);
 	if (lent && !gx_textures_return()) {
-		snprintf(msg, msgcap, "World made, but the game pictures could not be read back: restart TerraView.");
+		snprintf(msg, msgcap, "World made, but the game pictures could not be read back: restart the game.");
 		return gen.ok > 0;
 	}
 	int secs = (int)(ticks_to_millisecs(gettime() - t0) / 1000);
@@ -1348,10 +1415,11 @@ static int run_world_gen(int sz, const char *name, char *path, size_t cap, char 
 // The title screens of the PC game (Main.DrawMenu), drawn by menu_pc.c: title, characters
 // (pick, make, delete), worlds (pick, make, delete), settings. The menu numbers are the
 // game's Main.menuMode.
-static const char *settings_path = "sd:/apps/TerraView/settings.txt";
+static const char *settings_path = "sd:" APP "/settings.txt";
 
 static void load_settings(void) {
 	FILE *f = fopen(settings_path, "r");
+	if (!f) f = fopen("sd:" OLD_APP "/settings.txt", "r");
 	if (!f) return;
 	char line[96];
 	int saved_240 = 0;
@@ -1871,10 +1939,11 @@ static void pc_menu_frame(void) {
 		if (kb_result == 2) set_mode(2, SND_MENU_CLOSE);
 		else if (kb_result == 1 && kaccept) {
 			// Main.nextLoadPlayer: players/player<n>.plr
-			mkdir("sd:/apps/TerraView/players", 0777);
+			mkdir("sd:" APP, 0777);
+			mkdir("sd:" APP "/players", 0777);
 			char path[256];
 			for (int k = 1; k < 1000; k++) {
-				snprintf(path, sizeof path, "sd:/apps/TerraView/players/player%d.plr", k);
+				snprintf(path, sizeof path, "sd:" APP "/players/player%d.plr", k);
 				FILE *f = fopen(path, "rb");
 				if (!f) break;
 				fclose(f);
@@ -2161,23 +2230,25 @@ static int game_main(int argc, char **argv) {
 			video_present();
 		}
 	}
-	static const char *sound_dirs[] = { "sd:/apps/TerraView", "sd:/TerraView", "usb:/apps/TerraView", "usb:/TerraView" };
-	sound_init(sound_dirs, 4);
+	move_old_folder("sd:");
+	move_old_folder("usb:");
+	static const char *sound_dirs[] = { "sd:" APP, "usb:" APP, "sd:/apps/TerraView", "sd:/TerraView", "usb:/apps/TerraView", "usb:/TerraView" };
+	sound_init(sound_dirs, 6);
 	find_files(&worlds, ".wld", world_dirs, sizeof world_dirs / sizeof *world_dirs);
-	static const char *pak_paths[] = { "sd:/apps/TerraView/terraview.pak", "sd:/TerraView/terraview.pak",
+	static const char *pak_paths[] = { "sd:" APP "/terraview.pak", "usb:" APP "/terraview.pak", "sd:/apps/TerraView/terraview.pak", "sd:/TerraView/terraview.pak",
 	                                   "usb:/apps/TerraView/terraview.pak", "usb:/TerraView/terraview.pak" };
 	for (size_t i = 0; i < sizeof pak_paths / sizeof *pak_paths && !gx_textures_loaded(); i++)
 		gx_load_textures(pak_paths[i]);
-	static const char *ui_paths[] = { "sd:/apps/TerraView/ui_console.pak", "sd:/TerraView/ui_console.pak",
+	static const char *ui_paths[] = { "sd:" APP "/ui_console.pak", "usb:" APP "/ui_console.pak", "sd:/apps/TerraView/ui_console.pak", "sd:/TerraView/ui_console.pak",
 	                                  "usb:/apps/TerraView/ui_console.pak", "usb:/TerraView/ui_console.pak" };
 	for (size_t i = 0; i < sizeof ui_paths / sizeof *ui_paths && !gx_load_ui_pack(ui_paths[i]); i++) {}
 	ui_console = gx_load_ui_pack("") > 0;      // on when the console pictures are installed
-	static const char *armor_paths[] = { "sd:/apps/TerraView/armor.pak", "sd:/TerraView/armor.pak",
+	static const char *armor_paths[] = { "sd:" APP "/armor.pak", "usb:" APP "/armor.pak", "sd:/apps/TerraView/armor.pak", "sd:/TerraView/armor.pak",
 	                                     "usb:/apps/TerraView/armor.pak", "usb:/TerraView/armor.pak" };
 	for (size_t i = 0; i < sizeof armor_paths / sizeof *armor_paths && !gx_set_armor_pack(armor_paths[i]); i++) {}
 
 	// the PC game's title screens (menu.pak); without it, the plain lists below
-	static const char *menu_paths[] = { "sd:/apps/TerraView/menu.pak", "sd:/TerraView/menu.pak",
+	static const char *menu_paths[] = { "sd:" APP "/menu.pak", "usb:" APP "/menu.pak", "sd:/apps/TerraView/menu.pak", "sd:/TerraView/menu.pak",
 	                                    "usb:/apps/TerraView/menu.pak", "usb:/TerraView/menu.pak" };
 	for (size_t i = 0; i < sizeof menu_paths / sizeof *menu_paths && !gx_load_menu_pack(menu_paths[i]); i++) {}
 	if (!gx_menu_loaded()) gx_load_menu_pack(NULL);   // not on the card: the built-in copy
@@ -2194,9 +2265,10 @@ static int game_main(int argc, char **argv) {
 	}
 	if (nchars == 0) {                         // no characters: use the game's default look
 		player_init(&chars[0]);
-		player_make_new_file(&chars[0]);       // saved as players/TerraView.plr
-		mkdir("sd:/apps/TerraView/players", 0777);
-		snprintf(char_paths[0], 256, "sd:/apps/TerraView/players/TerraView.plr");
+		player_make_new_file(&chars[0]);       // saved as players/player.plr
+		mkdir("sd:" APP, 0777);
+		mkdir("sd:" APP "/players", 0777);
+		snprintf(char_paths[0], 256, "sd:" APP "/players/player.plr");
 		snprintf(char_names[0], 64, "Player (default look)");
 		char_items[0] = char_names[0];
 		nchars = 1;

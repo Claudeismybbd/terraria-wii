@@ -691,17 +691,17 @@ static void ended(int code) {
 	fail(m);
 }
 
-static void game_folder(void) {              // (the same tidying as setup.py: .../apps/TerraView may have been chosen)
+static void game_folder(void) {              // (the same tidying as setup.py: .../apps/TerrariaWii may have been chosen)
 	WCHAR p[MAX_PATH * 2], full[MAX_PATH];
 	GetFullPathNameW(install_to, MAX_PATH, full, NULL);
-	static const WCHAR *const part[2] = { L"\\TerraView", L"\\apps" };
-	for (int i = 0; i < 2; i++) {
+	static const WCHAR *const part[3] = { L"\\apps\\TerrariaWii", L"\\apps\\TerraView", L"\\apps" };
+	for (int i = 0; i < 3; i++) {
 		size_t n = wcslen(full), k = wcslen(part[i]);
-		if (n > k && !_wcsicmp(full + n - k, part[i])) full[n - k] = 0;
+		if (n > k && !_wcsicmp(full + n - k, part[i])) { full[n - k] = 0; break; }
 	}
 	size_t n = wcslen(full);
 	if (n && full[n - 1] == L'\\') full[n - 1] = 0;
-	wsprintfW(p, L"%s\\apps\\TerraView", full);
+	wsprintfW(p, L"%s\\apps\\TerrariaWii", full);
 	ShellExecuteW(win, L"open", p, NULL, NULL, SW_SHOWNORMAL);
 }
 

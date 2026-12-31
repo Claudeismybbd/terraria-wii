@@ -12,13 +12,13 @@ Optional extras:
     --zapinator "<file>"    Item_126.xnb from Terraria 1.0.0.0, the picture for the test Zapinator
     --no-music              skip the music (it needs ffmpeg)
     --build                 also run `make` (needs devkitPPC) and put boot.dol on the SD folder
-    --install "<folder>"    also copy the finished game to this SD card or folder (into apps/TerraView)
+    --install "<folder>"    also copy the finished game to this SD card or folder (into apps/TerrariaWii)
 
 (On Windows, the installer on the Releases page does all of this for you.)
 
 What it makes:
     source/*_gen.c, *_gen.h, worldgen_tables.c   the game's code and tables, converted to C
-    sd/apps/TerraView/                             copy this folder to your SD card's apps folder
+    sd/apps/TerrariaWii/                           copy this folder to your SD card's apps folder
 """
 import argparse
 import glob
@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "tools")
 SRC = os.path.join(HERE, "source")
 WORK = os.path.join(HERE, "build_assets")
-SD = os.path.join(HERE, "sd", "apps", "TerraView")
+SD = os.path.join(HERE, "sd", "apps", "TerrariaWii")
 EXE_MD5_1061 = "725a67e5cd554c2138a761c4178c88e5"   # Terraria.exe 1.0.6.1 (Steam)
 
 
@@ -163,16 +163,30 @@ def make_sounds(content, music):
              os.path.join(SD, "music", f"music_{i + 1}.mp3")])
 
 
-def make_console(folder, wiiu_font):
-    """The console edition's look: ui_console.pak, its fonts (font_gen.c) and crafting rows."""
-    names = ["_sheetSprites.cs", "FontSmall.cs", "Recipe.cs", "_sheetsprites.tga", "cursor.tga", "small.dds", "small2.dds"]
-    found = {n: find(folder, n) for n in names} if folder else {}
-    if folder:
-        missing = [n for n, p in found.items() if not p]
-        if missing:
-            print(f"   console files not found under {folder}: {', '.join(missing)} - skipping the console look")
-            folder = None
+def find_console(folder):
+    """The files the console look is made from: under folder, or in the TerrariaOGC folder around it
+    (the folder with TerrariaOGC.exe has the pictures, but the .cs files are a few folders up)."""
     if not folder:
+        return {}
+    names = ["_sheetSprites.cs", "FontSmall.cs", "Recipe.cs", "_sheetsprites.tga", "cursor.tga", "small.dds", "small2.dds"]
+    found = {n: find(folder, n) for n in names}
+    at = os.path.abspath(folder)
+    for _ in range(6):                               # the project's main folder, if this is a part of it
+        if os.path.exists(os.path.join(at, "TerrariaOGC.sln")):
+            found = {n: p or find(at, n) for n, p in found.items()}
+            break
+        at = os.path.dirname(at)
+    missing = [n for n, p in found.items() if not p]
+    if missing:
+        more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
+        fail("For the Xbox 360 menus, choose the main TerrariaOGC folder, or leave that box empty. "
+             f"The one you chose is missing {missing[0]}{more}.")
+    return found
+
+
+def make_console(found, wiiu_font):
+    """The console edition's look: ui_console.pak, its fonts (font_gen.c) and crafting rows."""
+    if not found:
         stub_console()
         return
     step("Making the console look (ui_console.pak)")
@@ -216,12 +230,17 @@ def build(toolchain):
 def install(folder):
     """Copy the game to an SD card or folder. Worlds, characters and settings there are left alone."""
     folder = os.path.abspath(folder)
-    for part in ("terraview", "apps"):               # (someone may pick .../apps or .../apps/TerraView itself)
-        if os.path.basename(folder).lower() == part:
-            folder = os.path.dirname(folder)
-    to = os.path.join(folder, "apps", "TerraView")
+    up = os.path.dirname(folder)                     # (someone may pick .../apps or .../apps/TerrariaWii itself)
+    if os.path.basename(folder).lower() in ("terrariawii", "terraview") and os.path.basename(up).lower() == "apps":
+        folder = up
+    if os.path.basename(folder).lower() == "apps":
+        folder = os.path.dirname(folder)
+    to = os.path.join(folder, "apps", "TerrariaWii")
+    old = os.path.join(folder, "apps", "TerraView")  # its name before: renamed, with the saves in it
     step(f"Copying the game to {to}")
     try:
+        if os.path.isdir(old) and not os.path.exists(to):
+            os.rename(old, to)
         for d in ("worlds", "players", "music"):
             os.makedirs(os.path.join(to, d), exist_ok=True)
         for dirpath, _, files in os.walk(SD):
@@ -244,7 +263,7 @@ def main():
     ap.add_argument("--no-music", action="store_true", help="skip the music")
     ap.add_argument("--build", action="store_true", help="also build boot.dol (needs devkitPPC)")
     ap.add_argument("--toolchain", help=argparse.SUPPRESS)
-    ap.add_argument("--install", help="SD card or folder to copy the finished game to (into apps/TerraView)")
+    ap.add_argument("--install", help="SD card or folder to copy the finished game to (into apps/TerrariaWii)")
     ap.add_argument("--strict", action="store_true", help="stop if Terraria.exe isn't version 1.0.6.1")
     a = ap.parse_args()
 
@@ -261,6 +280,7 @@ def main():
         print(f"Warning: this Terraria.exe ({md5}) isn't the 1.0.6.1 one TerraView was made with.\n"
               "         Other versions won't convert correctly.")
 
+    console = find_console(a.console)                # (first, so a wrong folder is said at once)
     check_python_modules()
     node = node_tools()
     os.makedirs(WORK, exist_ok=True)
@@ -269,7 +289,7 @@ def main():
     png = make_pictures(node, content, a.zapinator)
     make_paks(png)
     make_sounds(content, not a.no_music)
-    make_console(a.console, a.wiiu_font)
+    make_console(console, a.wiiu_font)
     shutil.copy(os.path.join(HERE, "meta.xml"), os.path.join(SD, "meta.xml"))
     if a.build or a.toolchain:
         build(a.toolchain)

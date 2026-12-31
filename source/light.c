@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "light.h"
 #include "frame_rt.h"
 
@@ -99,33 +100,65 @@ int light_night_vision, light_blind;
 static struct { short x, y; float v; } temp_light[MAX_TEMP_LIGHTS];
 static int temp_count;
 
+static short light_head[256], light_next[MAX_TEMP_LIGHTS];      // index + 1; 0: none
 void light_add(int x, int y, float v) {
-	for (int i = 0; i < temp_count; i++)             // brightest one per tile
-		if (temp_light[i].x == x && temp_light[i].y == y) { if (temp_light[i].v < v) temp_light[i].v = v; return; }
+	int h = (x * 31 + y) & 255;
+	for (int i = light_head[h]; i; i = light_next[i - 1])     // brightest one per tile
+		if (temp_light[i - 1].x == x && temp_light[i - 1].y == y) { if (temp_light[i - 1].v < v) temp_light[i - 1].v = v; return; }
 	if (temp_count >= MAX_TEMP_LIGHTS) return;
 	temp_light[temp_count].x = (short)x;
 	temp_light[temp_count].y = (short)y;
 	temp_light[temp_count].v = v;
-	temp_count++;
+	light_next[temp_count] = light_head[h];
+	light_head[h] = (short)++temp_count;
 }
-static float lightColor, negLight, negLight2;
+static float negLight, negLight2;
 
 static inline float *cell(int x, int y) { return &map->c[(y - map->y0) * map->w + (x - map->x0)]; }
 
-// Lighting.LightColor(i, j): carry the brightness along the sweep
-static void light_color(int i, int j) {
-	float *c = cell(i, j);
-	if (*c > lightColor) lightColor = *c;
-	else if (lightColor == 0.0f) return;
-	else *c = lightColor;
-	if (i < 0 || j < 0 || i >= cur->width || j >= cur->height) return;   // the game stops here too
-	Tile t = world_tile(cur, i, j);
-	int type = tile_type(t), active = type != TILE_NONE;
-	float dec = (active && block_light[type]) ? negLight2 : negLight;
-	if (lightColor - dec < 0.0f) { lightColor = 0.0f; return; }
-	lightColor -= dec;
-	if (lightColor > 0.0f && (!active || !tileSolid[type]) && j < cur->worldSurface)
-		world_set_lit(cur, i, j);
+// Lighting.LightColor(i, j), which carries the brightness along the 8 sweeps. The world is in the
+// Wii's slow memory, so what a tile does to light is noted once per tile (in tile_kind) and the
+// sweeps only use that and the brightness map: the same results, several times faster.
+enum { K_AIR, K_BLOCK, K_OUTSIDE, K_CAN_LIT = 4 };    // can be marked as lit (WorldGen's "lighted" flag)
+static unsigned char *tile_kind;
+static int kind_cap;
+static float dec_of[2];
+
+static inline float carry(float lc, float *c, unsigned char *k, int x, int y) {
+	if (*c > lc) lc = *c;
+	else if (lc == 0.0f) return 0.0f;
+	else *c = lc;
+	int kind = *k & 3;
+	if (kind == K_OUTSIDE) return lc;                 // the game stops here too
+	lc -= dec_of[kind];
+	if (!(lc > 0.0f)) return 0.0f;
+	if (*k & K_CAN_LIT) { *k &= 3; world_set_lit(cur, x, y); }
+	return lc;
+}
+static void sweeps(int x0, int y0, int W, int H) {
+	static float line[512];                          // up and down go row by row, all columns together
+	int wide = W <= 512;
+	for (int d = 0; d < 2; d++) {
+		if (wide) {
+			for (int i = 0; i < W; i++) line[i] = 0;
+			for (int n = 0; n < H; n++) {
+				int j = d ? H - 1 - n : n;
+				float *c = map->c + j * W;
+				unsigned char *k = tile_kind + j * W;
+				for (int i = 0; i < W; i++) line[i] = carry(line[i], c + i, k + i, x0 + i, y0 + j);
+			}
+		} else for (int i = 0; i < W; i++) {
+			float lc = 0;
+			for (int n = 0; n < H; n++) { int j = d ? H - 1 - n : n; lc = carry(lc, map->c + j * W + i, tile_kind + j * W + i, x0 + i, y0 + j); }
+		}
+	}
+	for (int d = 0; d < 2; d++)
+		for (int j = 0; j < H; j++) {
+			float lc = 0, *c = map->c + j * W;
+			unsigned char *k = tile_kind + j * W;
+			if (d) for (int i = W - 1; i >= 0; i--) lc = carry(lc, c + i, k + i, x0 + i, y0 + j);
+			else for (int i = 0; i < W; i++) lc = carry(lc, c + i, k + i, x0 + i, y0 + j);
+		}
 }
 
 static void source(int x, int y, float day) {
@@ -185,6 +218,12 @@ void light_compute(LightMap *m, World *w, int vx0, int vy0, int vx1, int vy1) {
 		m->cap = m->c ? W * H : 0;
 		if (!m->c) return;
 	}
+	if (kind_cap < W * H) {
+		free(tile_kind);
+		tile_kind = (unsigned char *)malloc(W * H);
+		kind_cap = tile_kind ? W * H : 0;
+		if (!tile_kind) return;
+	}
 	m->x0 = x0; m->y0 = y0; m->w = W; m->h = H;
 	for (int i = 0; i < W * H; i++) m->c[i] = 0.0f;
 	cur = w;
@@ -192,7 +231,12 @@ void light_compute(LightMap *m, World *w, int vx0, int vy0, int vx1, int vy1) {
 	float day = light_day_level(w);
 	for (int x = x0; x < x1; x++)
 		for (int y = y0; y < y1; y++)
-			if (x >= 0 && y >= 0 && x < w->width && y < w->height) source(x, y, day);
+			if (x >= 0 && y >= 0 && x < w->width && y < w->height) {
+				int type = tile_type(world_tile(w, x, y)), active = type != TILE_NONE;
+				tile_kind[(y - y0) * W + (x - x0)] = (active && block_light[type] ? K_BLOCK : K_AIR) |
+					((!active || !tileSolid[type]) && y < w->worldSurface && !world_lit(w, x, y) ? K_CAN_LIT : 0);
+				source(x, y, day);
+			} else tile_kind[(y - y0) * W + (x - x0)] = K_OUTSIDE;
 	for (int i = 0; i < temp_count; i++) {          // moving lights (Lighting.addLight)
 		int x = temp_light[i].x, y = temp_light[i].y;
 		if (x < x0 || y < y0 || x >= x1 || y >= y1) continue;
@@ -200,15 +244,13 @@ void light_compute(LightMap *m, World *w, int vx0, int vy0, int vx1, int vy1) {
 		if (*c < temp_light[i].v) *c = temp_light[i].v;
 	}
 	temp_count = 0;
+	memset(light_head, 0, sizeof light_head);
 	negLight = 0.04f;
 	negLight2 = 0.16f;
 	if (light_night_vision) { negLight -= 0.013f; negLight2 -= 0.04f; }   // Night Owl
 	if (light_blind) { negLight += 0.03f; negLight2 += 0.06f; }           // Darkness
 	light_night_vision = light_blind = 0;            // the player sets them again each frame
-	for (int pass = 0; pass < 2; pass++) {        // lightPasses = 2
-		for (int i = x0; i < x1; i++) { lightColor = 0; for (int j = y0; j < y1; j++) light_color(i, j); }
-		for (int i = x0; i < x1; i++) { lightColor = 0; for (int j = y1 - 1; j >= y0; j--) light_color(i, j); }
-		for (int j = y0; j < y1; j++) { lightColor = 0; for (int i = x0; i < x1; i++) light_color(i, j); }
-		for (int j = y0; j < y1; j++) { lightColor = 0; for (int i = x1 - 1; i >= x0; i--) light_color(i, j); }
-	}
+	dec_of[K_AIR] = negLight; dec_of[K_BLOCK] = negLight2;
+	for (int pass = 0; pass < 2; pass++) sweeps(x0, y0, W, H);        // lightPasses = 2
+
 }

@@ -16,6 +16,11 @@ int  gx_load_ui_pack(const char *path);
 void gx_draw_texture_part(int kind, int id, float sx, float sy, float sw, float sh,
                           float dx, float dy, float dw, float dh, u32 rgba);
 int  gx_textures_loaded(void);
+// Where the time of a frame goes (shown with Dev options): perf_mark(k) adds the time since the
+// last mark to part k.
+enum { PERF_RULES, PERF_LIGHT, PERF_SCENE, PERF_DRAW, PERF_GPU, PERF_WAIT, PERF_COUNT };
+extern unsigned perf_time[PERF_COUNT];        // in timer ticks
+void perf_mark(int part);
 // Lend the game pictures' memory (about 16 MB) while making a new world; NULL if none.
 void *gx_textures_borrow(size_t *size);
 int   gx_textures_return(void);       // read the pictures back into it

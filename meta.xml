@@ -5,7 +5,7 @@
   <version>0.9</version>
   <release_date>20261230</release_date>
   <short_description>A vibecoded version of Terraria 1.0.6.1 for the Wii</short_description>
-  <long_description>Terraria 1.0.6.1 on the Wii (work in progress). Play your PC worlds (.wld in sd:/apps/TerraView/worlds/) with your characters (.plr in sd:/apps/TerraView/players/): mine, build, pick up items, craft, use chests and doors, fight with swords, bows, guns and magic, talk to and trade with town NPCs, and save. Needs terraview.pak for the graphics.
+  <long_description>Terraria 1.0.6.1 on the Wii (work in progress). Play your PC worlds (.wld in sd:/apps/TerrariaWii/worlds/) with your characters (.plr in sd:/apps/TerrariaWii/players/): mine, build, pick up items, craft, use chests and doors, fight with swords, bows, guns and magic, talk to and trade with town NPCs, and save. Needs terraview.pak for the graphics.
 
 Point the Wii Remote, B: use item   A: jump   +/-: hotbar   1: inventory   2: zoom
 Nunchuk C or Up: open chests and doors   HOME: menu (save, free camera)

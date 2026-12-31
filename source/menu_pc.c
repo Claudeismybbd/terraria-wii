@@ -639,9 +639,9 @@ int menu_frame(MenuPage *pg, MenuState *st, const MenuInput *in, void *fb, char 
 		int dx = k == 0 ? -2 : k == 1 ? 2 : 0, dy = k == 2 ? -2 : k == 3 ? 2 : 0;
 		float w, h;
 		gx_menu_measure(1, cr, &w, &h); w *= 0.5f; h *= 0.5f;
-		gx_menu_text(1, cr, SW - w + dx - 10, SH - h + dy - 2, c, 0, w, h, 1);
+		gx_menu_text(1, cr, SW - w + dx - 24, SH - h + dy - 24, c, 0, w, h, 1);
 		gx_menu_measure(1, ver, &w, &h); w *= 0.5f; h *= 0.5f;
-		gx_menu_text(1, ver, w + dx + 10, SH - h + dy - 2, c, 0, w, h, 1);
+		gx_menu_text(1, ver, w + dx + 24, SH - h + dy - 24, c, 0, w, h, 1);
 	}
 	// the pointer
 	if (in->pointer && st->pad < 0 && st->pad_slider < 0) {
