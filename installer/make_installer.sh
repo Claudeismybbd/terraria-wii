@@ -1,8 +1,9 @@
 #!/bin/bash
 # Puts the Windows installer together (run on Linux; needs nsis, python3, x86_64-w64-mingw32-strip).
+# (and python3's fonttools, brotli and pillow for the window's font and icon)
 #   make_installer.sh <version> <parts folder> <out.exe>
 # The parts folder holds: py/ (Windows Python 3.12), wh/ (numpy, pillow, dnfile, dncil, pefile wheels),
-# node.exe, ffmpeg.exe, node_modules/ (the xnb package), and gcc/ (powerpc-eabi GCC and binutils
+# fonts/ (jersey-10 and jersey-15 .woff2 from @fontsource, and pick.png: Twemoji's 26cf.svg at 256 x 256), node.exe, ffmpeg.exe, node_modules/ (the xnb package), and gcc/ (powerpc-eabi GCC and binutils
 # built for Windows). The Wii headers and libraries come from the devkitPro install.
 set -e
 V=$1 PARTS=$(realpath "$2") OUT=$(realpath -m "$3") HERE=$(dirname "$(realpath "$0")")
@@ -32,6 +33,10 @@ cp $DKP/libogc/lib/wii/lib{fat,wiiuse,bte,asnd,mad,ogc}.a $PPC/powerpc-eabi/lib/
 cp $HERE/LICENSES.txt $P/
 if find $P/project -name '*_gen.c' -o -name '*.pak' -o -name '*.xnb' -o -name '*.dol' -o -iname 'terraria*' | grep .; then
 	echo "game files in the payload!"; exit 1; fi
-du -sh $P/*; cp $HERE/installer.nsi $W/; cd $W
+du -sh $P/*; cp $HERE/installer.nsi $HERE/gui.{c,rc,manifest} $W/
+python3 $HERE/make_gui.py $PARTS/fonts $W
+cd $W
+x86_64-w64-mingw32-windres gui.rc -o gui_rc.o
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -mwindows -static -s gui.c gui_rc.o -o gui.exe -lgdi32 -lole32 -lshell32 -luuid -ladvapi32 -lwindowscodecs -lmsimg32
 makensis -V2 -DVERSION=$V -DOUT="$OUT" installer.nsi
 ls -la "$OUT"; [ -n "$KEEP" ] && echo "kept $W" || rm -rf $W

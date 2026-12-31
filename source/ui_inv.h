@@ -64,7 +64,10 @@ int  ui_over(const InvUI *ui, float x, float y);
 int  ui_click(InvUI *ui, World *w, Player *p, float x, float y, int take_one);
 void ui_draw(const InvUI *ui, const Player *p, const World *w, float cx, float cy);
 // When the inventory is closed: hotbar with stack counts, and hearts.
-void ui_draw_hud(const InvUI *ui, const Player *p);
+void ui_draw_hud(const InvUI *ui, const Player *p, const World *w);
+// Button hints: up to 3 button icons (CUI_BTN_*; 0 = none), the same in letters, and what they do
+typedef struct { int icon[3]; const char *alt; const char *text; } UIHint;
+void ui_draw_hints(const UIHint *k, int n, float x, float y);
 
 #define SIGN_TALK 100000      // ui.talk while a sign is being read
 // Read sign i (Main.npcChatText = its text).

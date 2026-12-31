@@ -138,6 +138,9 @@ def make_paks(png):
     tool("make_tex_sizes.py", png, SRC)
     tool("make_menu_pack.py", png, png, os.path.join(SD, "menu.pak"),
          os.path.join(SRC, "menu_font_gen.c"), os.path.join(SRC, "menu_pak_gen.c"))
+    logo = os.path.join(png, "Logo.png")
+    if os.path.exists(logo):
+        tool("make_icon.py", logo, os.path.join(SD, "icon.png"))     # the Homebrew Channel's banner
 
 
 def make_sounds(content, music):
@@ -229,7 +232,7 @@ def install(folder):
                 if f != "settings.txt":
                     shutil.copyfile(os.path.join(dirpath, f), os.path.join(to, rel, f))
     except OSError as e:
-        fail(f"could not copy the game: {e}\nIs the card full, locked, or in use by Dolphin?")
+        fail(f"The game couldn't be copied to your folder ({e.strerror or e}). Is the card full, locked, or in use by Dolphin?")
 
 
 def main():

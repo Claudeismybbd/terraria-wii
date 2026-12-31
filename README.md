@@ -14,6 +14,8 @@ Play your PC worlds and characters on a Wii or in Dolphin. You can make new worl
 2. Choose your Terraria 1.0.6.1 folder, and your SD card (or Dolphin's SD card folder).
 3. Wait a few minutes. Everything it needs is built in. Worlds, characters and settings already there are kept.
 
+Just for fun: put a `pickaxe.png` next to the installer and the Demolitionist digs with that instead.
+
 The installer has nothing from Terraria in it: it does the steps below for you, using your copy. The rest of this page is for Linux, macOS, or doing it by hand. (`installer/` shows how it's put together.)
 
 ## What you need
@@ -98,6 +100,8 @@ Phone worlds: run `python3 tools/mobile/mobile2wld.py in.world out.wld`. The pho
 ## Credits
 
 - Terraria is made by Re-Logic. Terraria Wii is a fan project, not affiliated with or endorsed by Re-Logic.
+- Terraria, its name, logo, art, music and sounds are by [Re-Logic](https://re-logic.com) and belong to them. This is an unofficial fan project, not affiliated with or endorsed by Re-Logic. None of their files are included: setup reads your own copy, and the pictures in the installer's window come from it too. If you like this, buy [Terraria](https://terraria.org).
+- The installer's icon is from [Twemoji](https://github.com/jdecked/twemoji) (CC BY 4.0) and its fonts are [Jersey 10 and 15](https://github.com/scfried/soft-type-jersey) (OFL).
 - The optional console look comes from [TerrariaOGC](https://github.com/PPrism/TerrariaOGC) by PPrism, a decompilation of the Xbox 360 / PS3 version. None of its files are included here; setup reads your own copy.
 - Built with devkitPro, libogc and libfat.
 - The XNB reader is the [xnb](https://www.npmjs.com/package/xnb) npm package.

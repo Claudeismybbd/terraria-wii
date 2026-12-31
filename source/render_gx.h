@@ -35,6 +35,7 @@ void gx_draw_liquids(void);
 // finished picture to framebuffer fb.
 void gx_overlay_rect(int x, int y, int w, int h, u32 rgb);
 void gx_overlay_rect_rgba(int x, int y, int w, int h, u32 rgba);   // see-through boxes
+u32 gx_ui_texel(int id, int x, int y);          // one pixel of a console menu picture (RGBA), for the CPU-drawn map
 void gx_overlay_text(int x, int y, const char *s, int bright);
 void gx_finish(void *fb);
 

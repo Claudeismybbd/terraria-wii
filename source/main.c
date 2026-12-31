@@ -34,6 +34,7 @@
 #include "scene.h"
 #include "drops.h"
 #include "ui_inv.h"
+#include "ui_console.h"
 #include "npc.h"
 #include "combat.h"
 #include "cursor.h"
@@ -657,6 +658,83 @@ static void play_world(World *w, Player *p, const char *path) {
 	sound_free_effects();
 }
 
+// Text with a dark edge, readable on anything
+static void outlined_text(int x, int y, const char *s) {
+	if (!use_gx) {                             // (the GPU's text has its own edge)
+		for (int k = 0; k < 4; k++) draw_text(x + (k == 0) - (k == 1), y + (k == 2) - (k == 3), s, 0);
+	}
+	draw_text(x, y, s, 255);
+}
+
+// A button icon drawn by the CPU, for the map view. Returns its width
+static int cpu_icon(int id, int x, int y) {
+	int w, h;
+	if (!gx_texture_size(TEX_UI, id, &w, &h)) return 0;
+	int dw = w * 17 / 28, dh = h * 17 / 28;
+	y += (17 - dh) / 2;
+	for (int j = 0; j < dh; j++) {
+		if (y + j < 0 || y + j >= scr_h) continue;
+		u32 *row = fb + (y + j) * (scr_w / 2);
+		for (int i = 0; i < dw; i++) {
+			int px = x + i;
+			if (px < 0 || px >= scr_w) continue;
+			int a = 0, v = 0;                      // average 2 x 2 of the bigger picture (the icons are gray)
+			for (int k = 0; k < 4; k++) {
+				u32 c = gx_ui_texel(id, i * 28 / 17 + (k & 1), j * 28 / 17 + (k >> 1));
+				a += c & 255;
+				v += (int)(c >> 24) * (int)(c & 255) / 255;
+			}
+			a /= 4; v /= 4;
+			if (!a) continue;
+			u32 o = row[px / 2];
+			int sh = (px & 1) ? 8 : 24, old = (o >> sh) & 255;
+			int nv = 16 + v * 219 / 255 + (old - 16) * (255 - a) / 255;
+			o = (o & ~(255u << sh)) | (u32)nv << sh;
+			if (a > 128) o = (o & 0xFF00FF00) | (128 << 16) | 128;
+			row[px / 2] = o;
+		}
+	}
+	return dw;
+}
+
+// What the buttons do right now, with the Wii U edition's button icons
+static void game_hints(const InvUI *ui, const Player *p, int free_cam) {
+	UIHint k[8];
+	int n = 0, gc = ui_gc_labels;
+	if (ui->talk >= 0) return;                     // the chat box shows its own buttons
+	if (ui->open && ui_console) return;            // so does the console inventory
+#define H(i0, i1, a, t) do { k[n] = (UIHint){ { i0, i1, 0 }, a, t }; n++; } while (0)
+	int use = gc ? CUI_BTN_B : CUI_BTN_BTRIG;
+	if (free_cam) {
+		H(gc ? CUI_BTN_LSTICK : CUI_BTN_DPAD, 0, gc ? "Stick" : "D-pad", "Move");
+		H(use, 0, "B", "Fast");
+		H(CUI_BTN_A, 0, "A", "Put player here");
+	} else if (ui->open) {
+		H(use, 0, "B", "Take / Place / Craft");
+		H(gc ? CUI_BTN_X : CUI_BTN_C, 0, gc ? "X" : "C", "Take One");
+		H(gc ? CUI_BTN_Y : CUI_BTN_ONE, 0, gc ? "Y" : "1", "Close");
+	} else if (!p->dead) {
+		H(use, 0, "B", "Use");
+		H(CUI_BTN_A, 0, "A", "Jump");
+		H(gc ? CUI_BTN_LWIDE : CUI_BTN_MINUS, gc ? CUI_BTN_RWIDE : CUI_BTN_PLUS, gc ? "L R" : "- +", "Item");
+		H(gc ? CUI_BTN_Y : CUI_BTN_ONE, 0, gc ? "Y" : "1", "Inventory");
+		H(gc ? CUI_BTN_X : CUI_BTN_C, 0, gc ? "X" : "C", "Open");
+		H(gc ? CUI_BTN_Z : CUI_BTN_TWO, 0, gc ? "Z" : "2", "Zoom");
+	}
+	if (!ui->open) H(gc ? 0 : CUI_BTN_HOME, 0, gc ? "Start" : "HOME", "Menu");   // (the Wii U font has no Start button)
+#undef H
+	int y = scr_h - 30, icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
+	if (use_gx) { ui_draw_hints(k, n, 16, y); return; }
+	int x = 16;
+	for (int i = 0; i < n; i++) {
+		if (icons && k[i].icon[0]) for (int j = 0; j < 3 && k[i].icon[j]; j++) x += cpu_icon(k[i].icon[j], x, y) + 1;
+		else { outlined_text(x, y + 2, k[i].alt); x += (int)strlen(k[i].alt) * 8; }
+		x += 4;
+		outlined_text(x, y + 2, k[i].text);
+		x += (int)strlen(k[i].text) * 8 + 10;
+	}
+}
+
 static void play_world_inner(World *w, Player *p, const char *path) {
 	int zoom = gx_textures_loaded() ? 7 : 4;  // 16 px per tile with textures, else 2 px
 	int free_cam = 0;
@@ -1003,42 +1081,33 @@ static void play_world_inner(World *w, Player *p, const char *path) {
 			fill_rect(mx - 3, my - 3, 6, 6, 0xFF2020);
 		}
 
-		// info bar
-		fill_rect(0, scr_h - 40, scr_w, 40, 0x000000);
-		int ptx = (int)((p->px + p->width / 2) / 16), pty = (int)((p->py + p->height) / 16);
-		const char *layer = pty < w->worldSurface ? "Surface" :
-		                    pty < w->rockLayer ? "Underground" :
-		                    pty < w->height - 204 ? "Caverns" : "Underworld";
-		char clock[16];
-		world_time_text(w, clock, sizeof clock);
-		char where[40] = "";
-		if (dev_options) snprintf(where, sizeof where, "  (%d, %d)", ptx, pty);
-		textf(16, scr_h - 36, 255, "%s in %s%s  %s  %s%s%s", p->name, w->name, where, layer, clock,
-		      p->wet ? (p->lavaWet ? "  [lava]" : "  [water]") : "", dirty ? "  *unsaved*" : "");
-		// chat lines (Main.NewText) above the info bar, newest at the bottom, like the game's
+		// messages, then the button hints along the bottom
+		int message = 1;
+		if (note_time > 0) { note_time--; outlined_text(16, scr_h - 52, note); }
+		else if (npc_message_time > 0) outlined_text(16, scr_h - 52, npc_message);
+		else if (dev_options) {
+			int ptx = (int)((p->px + p->width / 2) / 16), pty = (int)((p->py + p->height) / 16);
+			char clock[16], where[80];
+			world_time_text(w, clock, sizeof clock);
+			snprintf(where, sizeof where, "(%d, %d)  %s  %s", ptx, pty,
+			         pty < w->worldSurface ? "Surface" : pty < w->rockLayer ? "Underground" :
+			         pty < w->height - 204 ? "Caverns" : "Underworld", clock);
+			outlined_text(16, scr_h - 52, where);
+		} else message = 0;
+		// chat lines (Main.NewText) above them, newest at the bottom, like the game's
 		if (use_gx) for (int i = 0; i < CHAT_LINES; i++) {
 			if (chat_line[i].showTime <= 0) continue;
 			int a = chat_line[i].showTime > 60 ? 255 : chat_line[i].showTime * 4;   // fade the last second
-			gx_overlay_text_color(24, scr_h - 62 - i * 18, chat_line[i].text, (chat_line[i].color & 0xFFFFFF00) | (u32)a, 255);
+			gx_overlay_text_color(16, scr_h - (message ? 72 : 52) - i * 18, chat_line[i].text, (chat_line[i].color & 0xFFFFFF00) | (u32)a, 255);
 		}
-		if (note_time > 0) { note_time--; textf(16, scr_h - 18, 255, "%s", note); }
-		else if (npc_message_time > 0) textf(16, scr_h - 18, 255, "%s", npc_message);
-		else if (free_cam)
-			textf(16, scr_h - 18, 170, ui_gc_labels ? "FREE CAMERA  Stick move  B fast  A put player here  START menu"
-			                                           : "FREE CAMERA  D-pad move  B fast  A put player here  HOME menu");
-		else if (ui.open)
-			textf(16, scr_h - 18, 170, ui_gc_labels ? "B take/put/craft  X take one  Y close  point outside to throw"
-			                                           : "B take/put/craft  C or Up: take one  1 close  point outside to throw");
-		else
-			textf(16, scr_h - 18, 170, ui_gc_labels ? "B use  A jump  L/R item  Y inventory  X open/talk  Z zoom  START menu"
-			                                           : "B use  A jump  -/+ item  1 inventory  C/Up open/talk  2 zoom  HOME menu");
+		game_hints(&ui, p, free_cam);
 
 		if (use_gx) {
 			if (ui.open) {
 				if (ui_console && ui.navOn) ui_draw(&ui, p, w, ui.navX, ui.navY);   // the D-pad focus
 				else ui_draw(&ui, p, w, cursor_x, cursor_y);
 			}
-			else ui_draw_hud(&ui, p);
+			else ui_draw_hud(&ui, p, w);
 			ui_draw_chat(&ui, p, cursor_x, cursor_y);
 			if (p->dead) {                         // Main.DrawInterface: "You were slain..."
 				const char *t = p->goneForGood ? "You were slain... for good." : "You were slain...";

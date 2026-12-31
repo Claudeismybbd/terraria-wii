@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui_inv.h"
+#include "light.h"
 #include "sound.h"
 #include "render_gx.h"
 #include "scene.h"
@@ -468,7 +469,7 @@ void ui_draw(const InvUI *ui, const Player *p, const World *w, float cx, float c
 	}
 }
 
-void ui_draw_hud(const InvUI *ui, const Player *p) {
+void ui_draw_hud(const InvUI *ui, const Player *p, const World *w) {
 	(void)ui;
 	for (int i = 0; i < 10; i++) {
 		float x = X0 + i * PITCH, y = Y0;
@@ -541,6 +542,27 @@ void ui_draw_hud(const InvUI *ui, const Player *p) {
 		"Battle", "Thorns", "Water Walking", "Archery", "Hunter", "Gravitation", "Orb of Light", "Poisoned",
 		"Potion Sickness", "Darkness", "Cursed", "On Fire!", "Tipsy", "Well Fed" };
 	int by = (int)(Y0 + BOX + 24);
+	// a Depth Meter and a watch, when worn (Main.DrawInterface; cheaper watches round the time down)
+	if (p->accDepthMeter > 0) {
+		int d = (int)((p->py + p->height) * 2.0 / 16.0 - w->worldSurface * 2.0), n = d < 0 ? -d : d;
+		char b[48];
+		if (d) snprintf(b, sizeof b, "Depth: %d %s %s", n, n == 1 ? "foot" : "feet", d > 0 ? "below" : "above");
+		else snprintf(b, sizeof b, "Depth: Level");
+		gx_overlay_text(X0, by, b, 230);
+		by += 18;
+	}
+	if (p->accWatch > 0) {
+		char ct[16], b[32];
+		world_time_text(w, ct, sizeof ct);
+		char *m = strchr(ct, ':');
+		if (m && p->accWatch < 3) {
+			m[1] = p->accWatch == 2 && m[1] >= '3' ? '3' : '0';
+			m[2] = '0';
+		}
+		snprintf(b, sizeof b, "Time: %s", ct);
+		gx_overlay_text(X0, by, b, 230);
+		by += 18;
+	}
 	for (int k = 0; k < 10; k++) {
 		if (p->buffTime[k] <= 0 || p->buffType[k] <= 0 || p->buffType[k] > 26) continue;
 		char b[48];
@@ -1175,7 +1197,7 @@ static void cui_tooltip(const InvUI *ui, const Slot *s, const char *extra) {
 // The button line under the panel (UI.DrawControlsInventory / DrawControlsCrafting), with the Wii U
 // edition's button icons (Wii Remote + Nunchuk, or GameCube pad when that was used last). What A and
 // 2 / X do depends on what's under the focus and what's on the cursor.
-typedef struct { int icon[3]; const char *alt; const char *text; } Hint;
+typedef UIHint Hint;
 
 static float hint_icon(int id, float x, float y) {          // returns the width drawn
 	int w, h;
@@ -1183,6 +1205,22 @@ static float hint_icon(int id, float x, float y) {          // returns the width
 	float sc = 17.0f / 28;                                  // icons are ~28 px tall in the 1080p font
 	gx_draw_texture(TEX_UI, id, x, y + (17 - h * sc) / 2, sc, 0xFFFFFFFF);
 	return w * sc;
+}
+
+// A row of button hints: icons (or yellow letters without the icons), each followed by what it does
+void ui_draw_hints(const UIHint *k, int n, float x, float y) {
+	int icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
+	for (int i = 0; i < n; i++) {
+		if (icons && k[i].icon[0]) {
+			for (int j = 0; j < 3 && k[i].icon[j]; j++) x += hint_icon(k[i].icon[j], x, y) + 1;
+			x += 3;
+		} else {
+			gx_overlay_text_color((int)x, (int)y + 2, k[i].alt, 0xFFE650FF, 255);
+			x += gx_text_width(k[i].alt) + 5;
+		}
+		gx_overlay_text((int)x, (int)y + 2, k[i].text, 255);
+		x += gx_text_width(k[i].text) + 14;
+	}
 }
 
 static void cui_hints(const InvUI *ui, const Player *p, const Hit *h, const Slot *tip) {
@@ -1217,19 +1255,7 @@ static void cui_hints(const InvUI *ui, const Player *p, const Hit *h, const Slot
 	} else if (h) H(CUI_BTN_A, 0, 0, "A", "Select");
 	if (held) H(two, 0, 0, two_s, "Drop");
 #undef H
-	float x = cox(ui), y = coy() + CH * CK + 12;
-	int icons = gx_texture_size(TEX_UI, CUI_BTN_A, &(int){0}, &(int){0});
-	for (int i = 0; i < n; i++) {
-		if (icons) {
-			for (int j = 0; j < 3 && k[i].icon[j]; j++) x += hint_icon(k[i].icon[j], x, y) + 1;
-			x += 3;
-		} else {
-			gx_overlay_text_color((int)x, (int)y + 2, k[i].alt, 0xFFE650FF, 255);
-			x += gx_text_width(k[i].alt) + 5;
-		}
-		gx_overlay_text((int)x, (int)y + 2, k[i].text, 255);
-		x += gx_text_width(k[i].text) + 14;
-	}
+	ui_draw_hints(k, n, cox(ui), coy() + CH * CK + 12);
 	(void)p;
 }
 

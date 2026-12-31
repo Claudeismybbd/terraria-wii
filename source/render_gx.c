@@ -36,7 +36,7 @@ typedef struct {
 	int loaded;
 	int w, h, pw, ph;
 	GXTexObj obj;
-} Tex;
+const void *pixels; } Tex;
 
 static Tex tile_tex[128], wall_tex[32];
 static Tex player_tex[16], hair_tex[48];   // player body parts, hairstyles (pak kinds 2 and 3)
@@ -183,6 +183,7 @@ int gx_load_ui_pack(const char *path) {
 		t->pw = rd16(e + 6); t->ph = rd16(e + 8);
 		u32 off = rd32(e + 12);
 		if (off + (u32)t->pw * t->ph * 2 > (u32)size) continue;
+		t->pixels = ui_data + off;
 		GX_InitTexObj(&t->obj, ui_data + off, t->pw, t->ph, GX_TF_RGB5A3, GX_CLAMP, GX_CLAMP, GX_FALSE);
 		int smooth = id >= 40;                        // the Wii U button icons are drawn shrunk: filter them
 		GX_InitTexObjLOD(&t->obj, smooth ? GX_LINEAR : GX_NEAR, smooth ? GX_LINEAR : GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
@@ -1101,6 +1102,16 @@ void gx_draw_texture_part(int kind, int id, float sx, float sy, float sw, float 
 	GX_End();
 }
 
+// One pixel of a console menu picture as RGBA, for the map view (drawn by the CPU). 0: nothing there
+u32 gx_ui_texel(int id, int x, int y) {
+	if (id < 0 || id >= 96 || !ui_tex[id].loaded) return 0;
+	const Tex *t = &ui_tex[id];
+	if (x < 0 || y < 0 || x >= t->w || y >= t->h) return 0;
+	const u16 *d = (const u16 *)t->pixels;                    // RGB5A3 in 4 x 4 blocks
+	u16 c = d[((y >> 2) * (t->pw >> 2) + (x >> 2)) * 16 + (y & 3) * 4 + (x & 3)];
+	if (c & 0x8000) return (u32)((c >> 10) & 31) * 255 / 31 << 24 | (u32)((c >> 5) & 31) * 255 / 31 << 16 | (u32)(c & 31) * 255 / 31 << 8 | 255;
+	return (u32)((c >> 8) & 15) * 17 << 24 | (u32)((c >> 4) & 15) * 17 << 16 | (u32)(c & 15) * 17 << 8 | (u32)((c >> 12) & 7) * 255 / 7;
+}
 int gx_texture_size(int kind, int id, int *w, int *h) {
 	const Tex *t = tex_by(kind, id);
 	if (!t) return 0;
